@@ -38,6 +38,8 @@ RUN npm run build
 FROM node:22-alpine AS production
 WORKDIR /app
 
+RUN apk add --no-cache python3
+
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOST=0.0.0.0
@@ -45,6 +47,10 @@ ENV HOST=0.0.0.0
 COPY package.json ./
 COPY --from=base /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/src ./src
+COPY python/ ./python/
+COPY schema.sql ./schema.sql
+COPY firebase-applet-config.json ./firebase-applet-config.json
 COPY server.ts ./
 
 EXPOSE 3000
