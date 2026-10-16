@@ -1,0 +1,7 @@
+{
+  "name": "Aerospace Component Handling Inspection",
+  "description": "A real-time Physical AI system for aerospace component identification, handling, tracking, inspection, quality monitoring, and decision support with live BLE/RFID, Edge ML inference, and physical actuation.",
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
