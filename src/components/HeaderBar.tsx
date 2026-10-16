@@ -181,8 +181,8 @@ export const HeaderBar: React.FC = () => {
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-1 lg:gap-1.5">
-        {/* Dual Operating Mode Switcher: Demo Mode vs Live Mode */}
+      <div className="flex items-center gap-3 lg:gap-4">
+        {/* Operating Mode */}
         <div className="flex items-center bg-slate-100 dark:bg-slate-900/90 p-0.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs select-none shadow-xs">
           <button
             onClick={() => setOperatingMode('demo')}
@@ -191,10 +191,9 @@ export const HeaderBar: React.FC = () => {
                 ? 'bg-cyan-600 text-white shadow-xs font-bold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
             }`}
-            title="Demo Mode: Simulated sensor telemetry, synthetic shock injection, and virtual rig testing"
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span className="font-mono">Demo Mode</span>
+            <span className="font-mono">Demo</span>
           </button>
           <button
             onClick={() => setOperatingMode('live')}
@@ -203,74 +202,34 @@ export const HeaderBar: React.FC = () => {
                 ? 'bg-emerald-600 text-white shadow-xs font-bold'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
             }`}
-            title="Live Mode: Real-time BLE stream from Aperture Gateway (30:4A:26:57:BF:44) via GET method"
           >
             <span className={`w-2 h-2 rounded-full ${operatingMode === 'live' ? 'bg-white animate-pulse' : 'bg-emerald-500'}`}></span>
-            <span className="font-mono">Live Mode</span>
+            <span className="font-mono">Live</span>
           </button>
         </div>
 
-        {/* Quick Action: Scan Tag */}
-        <button
-          onClick={() => setIsNewScanModalOpen(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-600/10 hover:bg-cyan-600/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-semibold cursor-pointer transition shadow-xs"
-          title="Quick trigger RFID / Optical Inspection scan"
-        >
-          <ScanLine className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-          <span className="hidden sm:inline">Scan Tag</span>
-        </button>
+        {/* Action Group */}
+        <div className="flex items-center gap-2 pl-3 border-l border-slate-300 dark:border-slate-700">
+          <button
+            onClick={() => setIsNewScanModalOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-cyan-600/10 hover:bg-cyan-600/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30 text-xs font-semibold cursor-pointer transition shadow-xs"
+          >
+            <ScanLine className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Scan</span>
+          </button>
+        </div>
 
-        {/* Quick Action: Add Component */}
+        {/* Safety */}
         <button
-          onClick={() => setIsAddComponentModalOpen(true)}
-          className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-[#11192d] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold cursor-pointer transition"
-          title="Register new serialized aerospace flight part"
-        >
-          <Plus className="w-3.5 h-3.5 text-cyan-500" />
-          <span className="hidden xl:inline">Add Part</span>
-        </button>
-
-        {/* Rig Safety Interlock / E-STOP Button */}
-        <button
-          onClick={() => {
-            if (emergencyStopped) {
-              resetConveyor();
-            } else {
-              triggerEmergencyStop();
-            }
-          }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+          onClick={() => emergencyStopped ? resetConveyor() : triggerEmergencyStop()}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer border ${
             emergencyStopped
-              ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse shadow-md shadow-rose-900/50'
-              : 'bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-300 dark:border-rose-800/80 text-rose-700 dark:text-rose-400'
+              ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse border-rose-600 shadow-md'
+              : 'bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border-rose-300 dark:border-rose-800/80 text-rose-700 dark:text-rose-400'
           }`}
-          title={emergencyStopped ? 'E-STOP Active: Click to Reset Rig conveyor & actuators' : 'Emergency Stop: Instantly halt rig conveyor & close safety gates'}
         >
-          <OctagonAlert className={`w-3.5 h-3.5 ${emergencyStopped ? 'text-white' : 'text-rose-600 dark:text-rose-400'}`} />
-          <span>{emergencyStopped ? 'RESET RIG' : 'E-STOP'}</span>
-        </button>
-
-        {/* Hardware Hub Button */}
-        <button
-          onClick={() => {
-            setHardwareHubInitialTab('status');
-            setShowHardwareHub(true);
-          }}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition shadow-xs ${
-            operatingMode === 'live'
-              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-              : 'bg-slate-50 dark:bg-[#11192d] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-          }`}
-          title="Open Hardware Hub (Gateway, Actuators, D2 BOM & Simulator)"
-        >
-          {operatingMode === 'live' ? (
-            <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
-          ) : (
-            <Cpu className="w-3.5 h-3.5 text-cyan-500" />
-          )}
-          <span className="hidden sm:inline font-mono font-bold text-[11px]">
-            {operatingMode === 'live' ? 'Aperture Gateway' : 'Hardware Hub'}
-          </span>
+          <OctagonAlert className="w-3.5 h-3.5" />
+          <span>{emergencyStopped ? 'RESET' : 'E-STOP'}</span>
         </button>
 
         {/* System Health & Compliance Dropdown (Combined PostgreSQL + AS9100) */}

@@ -390,16 +390,17 @@ export const AiInspectionWorkspace: React.FC = () => {
 
 
               {/* Findings List */}
-              <div className="space-y-2 pt-2">
+              {inspectionResult && (
+                <div className="space-y-2 pt-2">
                 <span className="text-xs font-semibold text-slate-900 dark:text-slate-200">
-                  Detected Surface Findings ({(inspectionResult.findings || []).length}):
+                  Detected Surface Findings ({(inspectionResult?.findings || []).length}):
                 </span>
-                {(!inspectionResult.findings || inspectionResult.findings.length === 0) ? (
+                {inspectionResult && (!inspectionResult.findings || inspectionResult.findings.length === 0) ? (
                   <div className="p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500">
                     No visual surface anomalies detected. Component surface clean.
                   </div>
                 ) : (
-                  inspectionResult.findings.map((f, i) => (
+                  (inspectionResult?.findings || []).map((f, i) => (
                     <div key={i} className="p-3 bg-slate-50 dark:bg-[#11192d] border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs">
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-900 dark:text-white">{f.type}</span>
@@ -491,7 +492,7 @@ export const AiInspectionWorkspace: React.FC = () => {
                   {[
                     { val: 'Approved', label: 'Release / Pass', color: 'border-emerald-500 text-emerald-600 dark:text-emerald-400' },
                     { val: 'Quarantine', label: 'Quarantine (Lock)', color: 'border-rose-500 text-rose-600 dark:text-rose-400' },
-                    { val: 'Rework Required', label: 'Rework Required', color: 'border-amber-500 text-amber-600 dark:text-amber-400' },
+                    { val: 'Rework Required', label: 'Rework', color: 'border-amber-500 text-amber-600 dark:text-amber-400' },
                     { val: 'Pending Review', label: 'Escalate to MRB', color: 'border-blue-500 text-blue-600 dark:text-blue-400' },
                   ].map((opt) => (
                     <button
@@ -500,11 +501,11 @@ export const AiInspectionWorkspace: React.FC = () => {
                       onClick={() => setFinalDisposition(opt.val as any)}
                       className={`p-2 rounded-lg border text-xs font-bold text-center cursor-pointer transition ${
                         finalDisposition === opt.val 
-                          ? `bg-slate-100 dark:bg-slate-800 ring-2 ring-cyan-500 ${opt.color}` 
+                          ? `bg-black ring-2 ring-cyan-500` 
                           : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-400'
                       }`}
                     >
-                      {opt.label}
+                      <span className={finalDisposition === opt.val ? 'hidden' : ''}>{opt.label}</span>
                     </button>
                   ))}
                 </div>

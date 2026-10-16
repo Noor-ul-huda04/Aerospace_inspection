@@ -54,7 +54,6 @@ export const Sidebar: React.FC = () => {
       badge: pendingQuarantines > 0 ? pendingQuarantines : undefined,
       badgeColor: 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
     },
-    { id: 'spatial_tracking' as NavigationTab, label: 'Spatial Tracking', icon: Compass },
     { id: 'work_orders' as NavigationTab, label: 'Work Orders', icon: ClipboardList },
     { id: 'audit_reports' as NavigationTab, label: 'Audit & Reports', icon: FileCheck2 },
     { 
