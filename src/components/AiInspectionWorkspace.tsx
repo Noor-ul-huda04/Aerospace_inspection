@@ -390,41 +390,52 @@ export const AiInspectionWorkspace: React.FC = () => {
 
 
               {/* Findings List */}
-              {inspectionResult && (
-                <div className="space-y-2 pt-2">
+              <div className="space-y-2 pt-2">
                 <span className="text-xs font-semibold text-slate-900 dark:text-slate-200">
-                  Detected Surface Findings ({(inspectionResult?.findings || []).length}):
+                  Detected Surface Findings ({(inspectionResult.findings || []).length}):
                 </span>
-                {inspectionResult && (!inspectionResult.findings || inspectionResult.findings.length === 0) ? (
+
+                {(!inspectionResult.findings || inspectionResult.findings.length === 0) ? (
                   <div className="p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500">
                     No visual surface anomalies detected. Component surface clean.
                   </div>
                 ) : (
-                  (inspectionResult?.findings || []).map((f, i) => (
-                    <div key={i} className="p-3 bg-slate-50 dark:bg-[#11192d] border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs">
+                  (inspectionResult.findings || []).map((f, i) => (
+                    <div
+                      key={f.id || i}
+                      className="p-3 bg-slate-50 dark:bg-[#11192d] border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs"
+                    >
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-slate-900 dark:text-white">{f.type}</span>
                         <div className="flex items-center gap-2">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            f.severity === 'CRITICAL' ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300' :
-                            f.severity === 'MAJOR' ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300' :
-                            'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                            f.severity === 'CRITICAL'
+                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                              : f.severity === 'MAJOR'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                                : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
                           }`}>
                             {f.severity}
                           </span>
                           <span className="font-mono text-slate-500">{f.estimatedSizeMm} mm</span>
                         </div>
                       </div>
+
                       <p className="text-slate-600 dark:text-slate-400 text-[11px]">{f.description}</p>
 
-                      {/* Inspector Decision on each finding */}
+                      {/* Inspector Decision on Each Finding */}
                       <div className="flex items-center justify-between pt-1 border-t border-slate-200 dark:border-slate-800/80">
                         <span className="text-[10px] text-slate-500">Inspector Verification:</span>
                         <div className="flex items-center gap-2">
                           <button
-                            onClick={() => setFindingsDecisions(p => ({ ...p, [f.id || `find-${i}`]: 'Confirmed' }))}
+                            type="button"
+                            onClick={() => setFindingsDecisions((p) => ({
+                              ...p,
+                              [f.id || `find-${i}`]: 'Confirmed',
+                            }))}
                             className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
-                              findingsDecisions[f.id || `find-${i}`] === 'Confirmed' || !findingsDecisions[f.id || `find-${i}`]
+                              findingsDecisions[f.id || `find-${i}`] === 'Confirmed' ||
+                              !findingsDecisions[f.id || `find-${i}`]
                                 ? 'bg-rose-600 text-white'
                                 : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                             }`}
@@ -432,7 +443,11 @@ export const AiInspectionWorkspace: React.FC = () => {
                             Confirm Finding
                           </button>
                           <button
-                            onClick={() => setFindingsDecisions(p => ({ ...p, [f.id || `find-${i}`]: 'Dismissed' }))}
+                            type="button"
+                            onClick={() => setFindingsDecisions((p) => ({
+                              ...p,
+                              [f.id || `find-${i}`]: 'Dismissed',
+                            }))}
                             className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
                               findingsDecisions[f.id || `find-${i}`] === 'Dismissed'
                                 ? 'bg-emerald-600 text-white'
