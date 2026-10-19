@@ -180,8 +180,11 @@ export const HandlingMonitorView: React.FC = () => {
         headers: { Accept: 'application/json' },
       });
       if (res.ok) {
-        const json = await res.json();
-        setApertureData(json);
+        const text = await res.text();
+        if (text && !text.trim().startsWith('<')) {
+          const json = JSON.parse(text);
+          setApertureData(json);
+        }
       }
     } catch (err) {
       console.error('Failed to fetch Aperture BLE latest via GET:', err);
@@ -199,9 +202,12 @@ export const HandlingMonitorView: React.FC = () => {
         headers: { Accept: 'application/json' },
       });
       if (res.ok) {
-        const json = await res.json();
-        setApertureHistory(json);
-        setShowApertureHistoryModal(true);
+        const text = await res.text();
+        if (text && !text.trim().startsWith('<')) {
+          const json = JSON.parse(text);
+          setApertureHistory(json);
+          setShowApertureHistoryModal(true);
+        }
       }
     } catch (err) {
       console.error('Failed to fetch Aperture BLE history via GET:', err);

@@ -95,6 +95,38 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS hardware_controllers (
+    controller_id VARCHAR(64) PRIMARY KEY,
+    name VARCHAR(128) NOT NULL,
+    controller_type VARCHAR(64) NOT NULL DEFAULT 'GPIO_CONTROLLER', -- 'GPIO_CONTROLLER' | 'USB_SERIAL' | 'REST_CONTROLLER' | 'SIMULATED'
+    port_address VARCHAR(128) NOT NULL DEFAULT '/dev/ttyUSB0',
+    baud_rate INT NOT NULL DEFAULT 115200,
+    status VARCHAR(32) NOT NULL DEFAULT 'ONLINE', -- 'ONLINE' | 'OFFLINE' | 'FAULT' | 'E_STOP_ACTIVE'
+    emergency_stop BOOLEAN NOT NULL DEFAULT FALSE,
+    tray_servo_commanded VARCHAR(32) NOT NULL DEFAULT 'CLOSED',
+    gate_servo_commanded VARCHAR(32) NOT NULL DEFAULT 'OPEN_ALLOWED',
+    tray_switch_feedback VARCHAR(32) NOT NULL DEFAULT 'CLOSED_VERIFIED',
+    gate_switch_feedback VARCHAR(32) NOT NULL DEFAULT 'GATE_OPEN_VERIFIED',
+    last_heartbeat TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS actuator_commands (
+    id BIGSERIAL PRIMARY KEY,
+    command_id VARCHAR(64) NOT NULL UNIQUE,
+    actuator VARCHAR(64) NOT NULL, -- 'INSPECTION_TRAY' | 'RELEASE_GATE'
+    requested_action VARCHAR(32) NOT NULL, -- 'OPEN' | 'CLOSE' | 'LOCK' | 'UNLOCK' | 'EMERGENCY_STOP'
+    commanded_state VARCHAR(32) NOT NULL, -- 'OPEN' | 'CLOSED' | 'CLOSED_LOCKED' | 'OPEN_ALLOWED'
+    confirmed_feedback VARCHAR(32) NOT NULL, -- 'CONFIRMED' | 'MISMATCH_FAULT' | 'TIMEOUT_FAULT' | 'PENDING'
+    switch_tray_state VARCHAR(32),
+    switch_gate_state VARCHAR(32),
+    mode VARCHAR(32) NOT NULL DEFAULT 'simulation', -- 'simulation' | 'hardware_test' | 'live_hardware'
+    operator_id VARCHAR(64) NOT NULL DEFAULT 'SYS_AUTO',
+    human_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    reason TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Seed Initial Gateway & KKM S5 Beacons
 INSERT INTO gateways (gateway_id, name, model, mac_address, ip_address, protocol, status)
 VALUES ('GAO-217030-BAY4', 'Receiving Bay 4 Gateway', 'GAO 217030 BLE Gateway', 'AC:23:3F:21:70:30', '192.168.1.145', 'HTTP_WEBHOOK', 'ONLINE')
@@ -105,3 +137,8 @@ VALUES
 ('C3:44:88:A1:01:92', 'Beacon 1 (HP Turbine Blade)', 'KKM S5 Waterproof Sensor Beacon', 'COMP-TB88-001', 'High-Pressure Turbine Blade', 96, -62, 'ACTIVE'),
 ('D4:55:92:B2:02:45', 'Beacon 2 (Wing Spar Section)', 'KKM S5 Waterproof Sensor Beacon', 'COMP-WS92-002', 'Composite Wing Spar Section', 91, -68, 'ACTIVE')
 ON CONFLICT (beacon_mac) DO NOTHING;
+
+INSERT INTO hardware_controllers (controller_id, name, controller_type, port_address, status, emergency_stop)
+VALUES ('CTRL-RIG-BAY4', 'Primary Inspection Rig Controller', 'GPIO_CONTROLLER', '/dev/ttyACM0', 'ONLINE', FALSE)
+ON CONFLICT (controller_id) DO NOTHING;
+

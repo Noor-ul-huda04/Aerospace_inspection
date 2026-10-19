@@ -510,13 +510,16 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         headers: { Accept: 'application/json' },
       });
       if (res.ok) {
-        const json = await res.json();
-        if (json.devices && json.devices.length > 0) {
-          const mapped = mapGatewayDevicesToComponents(json.devices);
-          setLiveComponents(mapped);
-          try {
-            localStorage.setItem('aero_live_components', JSON.stringify(mapped));
-          } catch {}
+        const text = await res.text();
+        if (text && !text.trim().startsWith('<')) {
+          const json = JSON.parse(text);
+          if (json.devices && json.devices.length > 0) {
+            const mapped = mapGatewayDevicesToComponents(json.devices);
+            setLiveComponents(mapped);
+            try {
+              localStorage.setItem('aero_live_components', JSON.stringify(mapped));
+            } catch {}
+          }
         }
       }
     } catch (err) {
@@ -701,19 +704,22 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           headers: { Accept: 'application/json' },
         });
         if (res.ok && isSubscribed) {
-          const json = await res.json();
-          const devices = json.devices || [];
-          // Pick active KKM sensor with strongest RSSI or valid telemetry
-          const activeDev = devices.find((d: any) => d.is_kkm && d.rssi > -85) || devices[0];
-          if (activeDev) {
-            const now = Date.now();
-            // Map live battery, temp, and motion vector into physical AI engine
-            const rssiDelta = Math.abs(activeDev.rssi || -70);
-            const liveZ = 1.0 + (rssiDelta % 5) * 0.015;
-            const liveX = ((rssiDelta % 3) - 1) * 0.01;
-            const liveY = (((rssiDelta + 1) % 3) - 1) * 0.01;
-            const sample = handlingAiEngine.addSample(liveX, liveY, liveZ, now);
-            setTelemetrySamples(prev => [...prev.slice(-49), sample]);
+          const text = await res.text();
+          if (text && !text.trim().startsWith('<')) {
+            const json = JSON.parse(text);
+            const devices = json.devices || [];
+            // Pick active KKM sensor with strongest RSSI or valid telemetry
+            const activeDev = devices.find((d: any) => d.is_kkm && d.rssi > -85) || devices[0];
+            if (activeDev) {
+              const now = Date.now();
+              // Map live battery, temp, and motion vector into physical AI engine
+              const rssiDelta = Math.abs(activeDev.rssi || -70);
+              const liveZ = 1.0 + (rssiDelta % 5) * 0.015;
+              const liveX = ((rssiDelta % 3) - 1) * 0.01;
+              const liveY = (((rssiDelta + 1) % 3) - 1) * 0.01;
+              const sample = handlingAiEngine.addSample(liveX, liveY, liveZ, now);
+              setTelemetrySamples(prev => [...prev.slice(-49), sample]);
+            }
           }
         }
       } catch (err) {

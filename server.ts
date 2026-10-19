@@ -31,7 +31,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+const PORT = 3000;
 
 app.use(express.json({ limit: '25mb' }));
 
@@ -203,7 +203,18 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
       });
     }
 
-    const payload = await response.json();
+    const rawText = await response.text();
+    let payload: any;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      return res.status(502).json({
+        success: false,
+        error: 'Upstream gateway returned non-JSON response',
+        method_used: 'GET',
+        mode: 'live',
+      });
+    }
     const objs = payload?.data?.data?.obj || [];
     const gmac = payload?.data?.data?.gmac || '304A2657BF44';
     const receivedAt = payload?.data?.received_at || new Date().toISOString();
@@ -323,7 +334,18 @@ app.get('/api/gateway/ble/telemetry/history', async (req, res) => {
       });
     }
 
-    const payload = await response.json();
+    const rawText = await response.text();
+    let payload: any;
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      return res.status(502).json({
+        success: false,
+        error: 'Upstream gateway returned non-JSON response',
+        method_used: 'GET',
+        mode: 'live',
+      });
+    }
     res.json({
       success: true,
       source: 'Aperture Venture Studio Gateway (Live Mode)',

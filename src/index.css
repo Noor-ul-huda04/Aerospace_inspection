@@ -197,10 +197,20 @@ html:not(.dark) .bg-\[\#0a1224\] {
   border-color: #bae6fd !important;
 }
 
-/* Light Theme Text Colors */
-[data-theme="light"] .text-white,
-.light .text-white {
+/* Light Theme Text Colors - only invert text-white when not on colored/dark elements or buttons */
+[data-theme="light"] :not(button, button *, .btn, [class*="bg-cyan"], [class*="bg-blue"], [class*="bg-emerald"], [class*="bg-rose"], [class*="bg-amber"], [class*="bg-slate-9"], [class*="bg-slate-8"]) > .text-white,
+.light :not(button, button *, .btn, [class*="bg-cyan"], [class*="bg-blue"], [class*="bg-emerald"], [class*="bg-rose"], [class*="bg-amber"], [class*="bg-slate-9"], [class*="bg-slate-8"]) > .text-white {
   color: #0f172a !important;
+}
+
+/* Ensure buttons and badges with text-white ALWAYS keep crisp white text */
+button.text-white,
+button .text-white,
+[data-theme="light"] button.text-white,
+[data-theme="light"] button .text-white,
+.light button.text-white,
+.light button .text-white {
+  color: #ffffff !important;
 }
 
 [data-theme="light"] .text-slate-100,
@@ -343,10 +353,10 @@ html:not(.dark) .bg-\[\#0a1224\] {
   background-color: #e2e8f0 !important;
 }
 
-[data-theme="light"] .hover\:text-slate-200:hover,
-.light .hover\:text-slate-200:hover,
-[data-theme="light"] .hover\:text-white:hover,
-.light .hover\:text-white:hover {
+[data-theme="light"] :not(button, .btn) > .hover\:text-slate-200:hover,
+.light :not(button, .btn) > .hover\:text-slate-200:hover,
+[data-theme="light"] :not(button, .btn) > .hover\:text-white:hover,
+.light :not(button, .btn) > .hover\:text-white:hover {
   color: #0f172a !important;
 }
 

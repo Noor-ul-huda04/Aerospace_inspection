@@ -1,4 +1,4 @@
-import { pgTable, text, serial, timestamp, doublePrecision, integer, jsonb } from 'drizzle-orm/pg-core';
+import { pgTable, text, serial, timestamp, doublePrecision, integer, jsonb, boolean } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
 
 // Users table (tied to Firebase Auth UID)
@@ -130,6 +130,40 @@ export const auditLogs = pgTable('audit_logs', {
   timestamp: timestamp('timestamp').defaultNow().notNull(),
 });
 
+// Hardware Controllers (e.g. Raspberry Pi GPIO / Industrial Microcontroller / USB Serial)
+export const hardwareControllers = pgTable('hardware_controllers', {
+  controllerId: text('controller_id').primaryKey(),
+  name: text('name').notNull(),
+  controllerType: text('controller_type').notNull().default('GPIO_CONTROLLER'),
+  portAddress: text('port_address').notNull().default('/dev/ttyUSB0'),
+  baudRate: integer('baud_rate').notNull().default(115200),
+  status: text('status').notNull().default('ONLINE'), // ONLINE, OFFLINE, FAULT, E_STOP_ACTIVE
+  emergencyStop: boolean('emergency_stop').notNull().default(false),
+  trayServoCommanded: text('tray_servo_commanded').notNull().default('CLOSED'),
+  gateServoCommanded: text('gate_servo_commanded').notNull().default('OPEN_ALLOWED'),
+  traySwitchFeedback: text('tray_switch_feedback').notNull().default('CLOSED_VERIFIED'),
+  gateSwitchFeedback: text('gate_switch_feedback').notNull().default('GATE_OPEN_VERIFIED'),
+  lastHeartbeat: timestamp('last_heartbeat').defaultNow().notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+// Actuator Commands & Limit Switch Verification History
+export const actuatorCommands = pgTable('actuator_commands', {
+  id: serial('id').primaryKey(),
+  commandId: text('command_id').notNull().unique(),
+  actuator: text('actuator').notNull(), // INSPECTION_TRAY, RELEASE_GATE
+  requestedAction: text('requested_action').notNull(), // OPEN, CLOSE, LOCK, UNLOCK, EMERGENCY_STOP
+  commandedState: text('commanded_state').notNull(),
+  confirmedFeedback: text('confirmed_feedback').notNull(), // CONFIRMED, MISMATCH_FAULT, TIMEOUT_FAULT, PENDING
+  switchTrayState: text('switch_tray_state'),
+  switchGateState: text('switch_gate_state'),
+  mode: text('mode').notNull().default('simulation'), // simulation, hardware_test, live_hardware
+  operatorId: text('operator_id').notNull().default('SYS_AUTO'),
+  humanConfirmed: boolean('human_confirmed').notNull().default(false),
+  reason: text('reason'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   inspections: many(inspectionReviews),
@@ -141,3 +175,4 @@ export const componentsRelations = relations(components, ({ many }) => ({
   aiInspections: many(aiInspectionResults),
   reviews: many(inspectionReviews),
 }));
+

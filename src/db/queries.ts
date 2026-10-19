@@ -9,6 +9,8 @@ import {
   aiInspectionResults,
   inspectionReviews,
   auditLogs,
+  hardwareControllers,
+  actuatorCommands,
 } from './schema.ts';
 import { desc, eq } from 'drizzle-orm';
 
@@ -100,6 +102,22 @@ export async function seedInitialDataIfEmpty() {
           rssi: -68,
           status: 'ACTIVE',
           firmwareVersion: 'v2.4.1-KSensor',
+        },
+      ]);
+
+      // Seed Initial Hardware Controller
+      await db.insert(hardwareControllers).values([
+        {
+          controllerId: 'CTRL-RIG-BAY4',
+          name: 'Primary Inspection Rig Controller',
+          controllerType: 'GPIO_CONTROLLER',
+          portAddress: '/dev/ttyACM0',
+          status: 'ONLINE',
+          emergencyStop: false,
+          trayServoCommanded: 'CLOSED',
+          gateServoCommanded: 'OPEN_ALLOWED',
+          traySwitchFeedback: 'CLOSED_VERIFIED',
+          gateSwitchFeedback: 'GATE_OPEN_VERIFIED',
         },
       ]);
 
@@ -431,6 +449,62 @@ export async function getAuditLogs(limit = 100) {
   }
 }
 
+// Actuator Commands History
+export async function insertActuatorCommand(data: {
+  commandId: string;
+  actuator: string;
+  requestedAction: string;
+  commandedState: string;
+  confirmedFeedback: string;
+  switchTrayState?: string;
+  switchGateState?: string;
+  mode?: string;
+  operatorId?: string;
+  humanConfirmed?: boolean;
+  reason?: string;
+}) {
+  try {
+    const result = await db.insert(actuatorCommands).values(data).returning();
+    return result[0];
+  } catch (error) {
+    console.error('Database insertActuatorCommand failed:', error);
+    throw new Error('Database insert failed', { cause: error });
+  }
+}
+
+export async function getActuatorCommands(limit = 50) {
+  try {
+    return await db.select().from(actuatorCommands).orderBy(desc(actuatorCommands.createdAt)).limit(limit);
+  } catch (error) {
+    console.error('Database getActuatorCommands failed:', error);
+    throw new Error('Database query failed', { cause: error });
+  }
+}
+
+// Hardware Controllers
+export async function getHardwareControllers() {
+  try {
+    return await db.select().from(hardwareControllers);
+  } catch (error) {
+    console.error('Database getHardwareControllers failed:', error);
+    throw new Error('Database query failed', { cause: error });
+  }
+}
+
+export async function updateHardwareControllerState(controllerId: string, data: Partial<typeof hardwareControllers.$inferInsert>) {
+  try {
+    const result = await db
+      .update(hardwareControllers)
+      .set({ ...data, lastHeartbeat: new Date() })
+      .where(eq(hardwareControllers.controllerId, controllerId))
+      .returning();
+    return result[0];
+  } catch (error) {
+    console.error('Database updateHardwareControllerState failed:', error);
+    throw new Error('Database update failed', { cause: error });
+  }
+}
+
 // System stats
 export async function getDatabaseMetrics() {
   try {
@@ -466,3 +540,5 @@ export async function getDatabaseMetrics() {
     };
   }
 }
+
+

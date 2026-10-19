@@ -101,20 +101,24 @@ export const QuarantineReworkView: React.FC = () => {
 
       {/* Filter and Search Bar */}
       <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 text-xs">
-        <div className="flex items-center gap-2">
-          {(['ACTIVE', 'REWORK', 'RELEASED', 'ALL'] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setFilterTab(tab)}
-              className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer transition ${
-                filterTab === tab
-                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {tab === 'ACTIVE' ? 'Active Quarantines' : tab === 'REWORK' ? 'Rework Queue' : tab === 'RELEASED' ? 'Resolved / Released' : 'All Cases'}
-            </button>
-          ))}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {(['ACTIVE', 'REWORK', 'RELEASED', 'ALL'] as const).map((tab) => {
+            const isSelected = filterTab === tab;
+            return (
+              <button
+                key={tab}
+                onClick={() => setFilterTab(tab)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition flex items-center justify-center ${
+                  isSelected
+                    ? 'bg-cyan-600 dark:bg-cyan-600 text-white shadow-sm ring-1 ring-cyan-500'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 font-medium'
+                }`}
+                style={{ color: isSelected ? '#ffffff' : undefined }}
+              >
+                {tab === 'ACTIVE' ? 'Active Quarantines' : tab === 'REWORK' ? 'Rework Queue' : tab === 'RELEASED' ? 'Resolved / Released' : 'All Cases'}
+              </button>
+            );
+          })}
         </div>
 
         <div className="relative w-72">

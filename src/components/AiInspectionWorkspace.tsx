@@ -516,11 +516,11 @@ export const AiInspectionWorkspace: React.FC = () => {
                       onClick={() => setFinalDisposition(opt.val as any)}
                       className={`p-2 rounded-lg border text-xs font-bold text-center cursor-pointer transition ${
                         finalDisposition === opt.val 
-                          ? `bg-black ring-2 ring-cyan-500` 
+                          ? `bg-cyan-600 text-white ring-2 ring-cyan-400 shadow-sm ${opt.color}` 
                           : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-400'
                       }`}
                     >
-                      <span className={finalDisposition === opt.val ? 'hidden' : ''}>{opt.label}</span>
+                      <span>{opt.label}</span>
                     </button>
                   ))}
                 </div>
