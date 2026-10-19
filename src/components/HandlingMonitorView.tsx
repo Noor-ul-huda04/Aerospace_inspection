@@ -1578,7 +1578,7 @@ export const HandlingMonitorView: React.FC = () => {
             <div key={evt.id} className="py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${evt.classification === 'UNUSUAL_IMPACT_JOLT' || evt.classification === 'REPEATED_ROUGH_HANDLING' || evt.peakG >= 2.5 ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'}`}>
+                  <span className={`px-2 py-0.5 rounded font-mono font-bold text-[10px] ${evt.classification === 'IMPACT' || evt.classification === 'REPEATED_ROUGH_HANDLING' || evt.peakG >= 2.5 ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800' : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300'}`}>
                     {evt.classification}
                   </span>
                   <span className="font-semibold text-slate-900 dark:text-white">

@@ -28,15 +28,15 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #070b13;
-    color: #F1F5F9;
+    background-color: #ffffff;
+    color: #0f172a;
     transition: background-color 0.2s ease, color 0.2s ease;
   }
 
-  [data-theme="light"] body,
-  .light body {
-    background-color: #ffffff;
-    color: #0f172a;
+  [data-theme="dark"] body,
+  .dark body {
+    background-color: #070b13;
+    color: #F1F5F9;
   }
 }
 

@@ -1,0 +1,7 @@
+[
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_clipped_samples",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_low_rate_beacon",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_feature_extraction_and_normal_handling",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_impact_classification",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_ml_inference_out_of_range"
+]

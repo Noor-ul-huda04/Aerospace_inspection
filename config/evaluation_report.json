@@ -1,0 +1,30 @@
+{
+  "model_version": "d2_rf_v1.1.0",
+  "accuracy": 1.0,
+  "detection_rate_anomaly": 1.0,
+  "false_inspection_rate_normal": 0.0,
+  "unknown_rate": 0.0,
+  "latency_ms_avg": 5.606361474014193,
+  "classes": [
+    "NORMAL_HANDLING",
+    "IMPACT",
+    "REPEATED_ROUGH_HANDLING"
+  ],
+  "confusion_matrix": [
+    [
+      120,
+      0,
+      0
+    ],
+    [
+      0,
+      120,
+      0
+    ],
+    [
+      0,
+      0,
+      120
+    ]
+  ]
+}

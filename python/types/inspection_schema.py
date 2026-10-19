@@ -31,7 +31,7 @@ class InspectionResult:
     overall_result: str = "NORMAL"
     reasoning: str = ""
     confidence: float = 0.9
-    model_used: str = "python-gemini-2.5-flash"
+    model_used: str = "gemini-3.8-flash"
     is_demo_mode: bool = False
     timestamp: str = field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
 
@@ -52,6 +52,6 @@ def validate_inspection_result(data: Dict[str, Any]) -> InspectionResult:
         overall_result=data.get("overall_result", data.get("overallResult", "NORMAL")),
         reasoning=data.get("reasoning", "Inspection complete."),
         confidence=float(data.get("confidence", 0.9)),
-        model_used=data.get("model_used", data.get("modelUsed", "python-gemini-2.5-flash")),
+        model_used=data.get("model_used", data.get("modelUsed", "gemini-3.8-flash")),
         is_demo_mode=bool(data.get("is_demo_mode", data.get("isDemoMode", False)))
     )

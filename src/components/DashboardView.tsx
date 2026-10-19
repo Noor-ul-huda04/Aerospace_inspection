@@ -98,18 +98,15 @@ export const DashboardView: React.FC = () => {
       <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded text-xs font-semibold bg-cyan-100 dark:bg-cyan-950 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800">
-              AS9100 Rev D Certified Operations
-            </span>
             <span className="text-xs text-slate-500 font-mono">
               Active Role: <strong className="text-slate-900 dark:text-white">{currentUserRole}</strong>
             </span>
           </div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-white mt-1">
-            Aerospace Component Quality &amp; Handling Dashboard
+            D2 Aerospace Component Handling Inspection Dashboard
           </h1>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            End-to-end custody tracking, continuous accelerometer telemetry, and Gemini-assisted optical defect discovery.
+            Foam-lined case handling, 400Hz event window capture, trained ML classification, and inspection decision support.
           </p>
         </div>
 

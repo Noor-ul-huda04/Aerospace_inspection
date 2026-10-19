@@ -1,0 +1,17 @@
+{
+  "model_version": "d2_rf_v1.1.0",
+  "sha256": "ea9f274821c6d115f9ad860c07ef4bb9019b49f79beef25a4d9def1b486c9985",
+  "classes": [
+    "NORMAL_HANDLING",
+    "IMPACT",
+    "REPEATED_ROUGH_HANDLING"
+  ],
+  "feature_names": [
+    "peak_accel_g",
+    "rms_accel_g",
+    "jerk_estimate_g_s",
+    "pulse_duration_sec",
+    "peak_count",
+    "orientation_change_deg"
+  ]
+}

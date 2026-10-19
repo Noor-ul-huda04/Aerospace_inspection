@@ -106,14 +106,15 @@ def run_inspection(payload):
             "Gemini API key missing or offline. Python baseline active."
         )
 
-    prompt = f"""You are a certified aerospace quality inspection AI assistant conforming to AS9100 Rev D.
-Analyze this high-resolution photo of aerospace part:
+    prompt = f"""You are a quality inspection AI assistant for the D2 Aerospace Component Handling Inspection demonstration rig.
+(Demonstration rig. Not a certified aerospace or airworthiness system.)
+Analyze this photo of component:
 - Part Number: {part_number}
 - Component: {part_name}
 - Material: {material}
 - Specification: {spec}
 
-Examine surface for defects (cracks, scratches, FOD, corrosion).
+Examine surface for anomalies. Note: Unusual handling detected — inspection required.
 Return STRICT JSON:
 {{
   "findings": [

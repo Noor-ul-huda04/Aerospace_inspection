@@ -1,0 +1,30 @@
+{
+  "system_name": "D2 Aerospace Component Handling Inspection Demonstration Rig",
+  "disclaimer": "Demonstration rig. Not a certified aerospace or airworthiness system.",
+  "model_version": "d2_rf_v1.0.4",
+  "classes": [
+    "NORMAL_HANDLING",
+    "IMPACT",
+    "REPEATED_ROUGH_HANDLING"
+  ],
+  "decision_thresholds": {
+    "impact_or_rough_score_min": 0.80,
+    "normal_handling_score_min": 0.90
+  },
+  "sensor_limits": {
+    "accel_range_g": 16.0,
+    "clipping_threshold_g": 15.9,
+    "max_jerk_g_per_sec": 50.0
+  },
+  "timing_limits": {
+    "heartbeat_timeout_sec": 5.0,
+    "movement_timeout_sec": 3.0,
+    "command_expiry_sec": 10.0
+  },
+  "hardware": {
+    "ble_nodes": 1,
+    "servos": 2,
+    "position_switches": 2,
+    "sampling_rate_hz": 400
+  }
+}

@@ -1,4 +1,6 @@
 // D2 AI Engine: Signal Processing, Feature Extraction, and Handling Classification
+// Conforming to D2 Specifications: 3 classes (NORMAL_HANDLING, IMPACT, REPEATED_ROUGH_HANDLING)
+
 import { AccelSample, HandlingFeatures, HandlingClassification, InspectionDecision } from '../types/d2Handling';
 
 export interface ClassificationResult {
@@ -9,20 +11,19 @@ export interface ClassificationResult {
   recommendedDecision: InspectionDecision;
   targetServoTray: 'OPEN' | 'CLOSED';
   targetServoGate: 'OPEN' | 'CLOSED';
+  model_version: string;
+  uncalibrated: boolean;
 }
 
 export class HandlingAiEngine {
   private sampleBuffer: AccelSample[] = [];
-  private readonly bufferMaxSize = 100; // ~2 seconds of 50Hz telemetry
-  private lastSampleTime = 0;
+  private readonly bufferMaxSize = 200; // ~4 seconds at 50Hz / window capture
 
-  // Threshold configurations (tunable via settings)
-  public impactThresholdG = 2.0;
-  public jerkThreshold = 7.0;
-  public rotationAngleThresholdDeg = 30.0;
-  public routineMaxG = 1.4;
+  public impactThresholdG = 2.5;
+  public roughThresholdG = 1.8;
+  public jerkThreshold = 12.0;
 
-  public addSample(x: number, y: number, z: number, timestamp = Date.now()): AccelSample {
+  public addSample(x: number, y: number, z: number, timestamp = Date.now(), isClipped = false): AccelSample {
     const totalG = Math.sqrt(x * x + y * y + z * z);
     
     let jerk = 0;
@@ -32,7 +33,6 @@ export class HandlingAiEngine {
       jerk = Math.abs(totalG - prev.totalG) / dt;
     }
 
-    // Estimate orientation angles in degrees
     const pitch = Math.atan2(x, Math.sqrt(y * y + z * z)) * (180 / Math.PI);
     const roll = Math.atan2(y, Math.sqrt(x * x + z * z)) * (180 / Math.PI);
 
@@ -44,7 +44,8 @@ export class HandlingAiEngine {
       jerk: parseFloat(jerk.toFixed(2)),
       pitch: parseFloat(pitch.toFixed(1)),
       roll: parseFloat(roll.toFixed(1)),
-      timestamp
+      timestamp,
+      isClipped
     };
 
     this.sampleBuffer.push(sample);
@@ -52,7 +53,6 @@ export class HandlingAiEngine {
       this.sampleBuffer.shift();
     }
 
-    this.lastSampleTime = timestamp;
     return sample;
   }
 
@@ -76,7 +76,9 @@ export class HandlingAiEngine {
         rmsVibration: 0,
         impactDurationMs: 0,
         tiltChangeDeg: 0,
-        shockIndex: 0
+        shockIndex: 0,
+        pulseDurationSec: 0,
+        peakCount: 0
       };
     }
 
@@ -85,11 +87,11 @@ export class HandlingAiEngine {
     let maxJerk = 0;
     let sumG = 0;
     let sumSquaredG = 0;
+    let peakCount = 0;
 
     const firstPitch = samples[0].pitch;
     const firstRoll = samples[0].roll;
     let maxTiltDelta = 0;
-
     let highShockSamples = 0;
 
     for (const s of samples) {
@@ -99,12 +101,16 @@ export class HandlingAiEngine {
       sumG += s.totalG;
       sumSquaredG += (s.totalG - 1.0) * (s.totalG - 1.0);
 
+      if (s.totalG > 1.8) {
+        peakCount++;
+      }
+
       const dPitch = Math.abs(s.pitch - firstPitch);
       const dRoll = Math.abs(s.roll - firstRoll);
       const tiltDelta = Math.sqrt(dPitch * dPitch + dRoll * dRoll);
       if (tiltDelta > maxTiltDelta) maxTiltDelta = tiltDelta;
 
-      if (s.totalG > this.impactThresholdG || s.jerk > this.jerkThreshold) {
+      if (s.totalG >= this.roughThresholdG || s.jerk >= 8.0) {
         highShockSamples++;
       }
     }
@@ -113,7 +119,8 @@ export class HandlingAiEngine {
     const meanG = sumG / n;
     const rmsVibration = Math.sqrt(sumSquaredG / n);
     const peakToPeakG = maxG - minG;
-    const impactDurationMs = highShockSamples * 20; // 20ms per sample approx at 50Hz
+    const impactDurationMs = highShockSamples * 25;
+    const pulseDurationSec = parseFloat((impactDurationMs / 1000).toFixed(3));
     const shockIndex = parseFloat(((peakToPeakG * 0.4) + (maxJerk * 0.1) + (rmsVibration * 2.0)).toFixed(2));
 
     return {
@@ -125,77 +132,74 @@ export class HandlingAiEngine {
       rmsVibration: parseFloat(rmsVibration.toFixed(3)),
       impactDurationMs,
       tiltChangeDeg: parseFloat(maxTiltDelta.toFixed(1)),
-      shockIndex
+      shockIndex,
+      pulseDurationSec,
+      peakCount
     };
   }
 
   public classifyHandling(windowSamples?: AccelSample[]): ClassificationResult {
-    const features = this.extractFeatures(windowSamples);
+    const samples = windowSamples || this.sampleBuffer;
+    const features = this.extractFeatures(samples);
 
-    // Rule 1: Idle / Resting
-    if (features.peakToPeakG < 0.15 && features.peakJerk < 1.0 && features.tiltChangeDeg < 5.0) {
+    // Check clipping
+    const hasClipped = samples.some(s => s.isClipped || s.totalG >= 15.9);
+    if (hasClipped) {
       return {
-        classification: 'IDLE_STABLE',
-        confidence: 0.99,
+        classification: 'IMPACT',
+        confidence: 0.95,
         features,
-        explanation: 'Case is resting stably on padded test rig. No dynamic handling event detected.',
-        recommendedDecision: 'AWAITING_CLASSIFICATION',
-        targetServoTray: 'CLOSED',
-        targetServoGate: 'CLOSED'
-      };
-    }
-
-    // Rule 2: Unusual Impact / Controlled Jolt on Padded Surface
-    if (features.peakG >= this.impactThresholdG || (features.peakJerk >= this.jerkThreshold && features.peakToPeakG > 1.2)) {
-      const confidence = Math.min(0.92 + (features.peakG - this.impactThresholdG) * 0.05, 0.995);
-      return {
-        classification: 'UNUSUAL_IMPACT_JOLT',
-        confidence: parseFloat(confidence.toFixed(3)),
-        features,
-        explanation: `Controlled jolt / sharp impact detected on padded surface (Peak G: ${features.peakG}g, Jerk: ${features.peakJerk} g/s). Exceeds aerospace handling limits.`,
+        explanation: 'Clipped sample or severe impact detected — inspection required.',
         recommendedDecision: 'INSPECTION_REQUIRED',
         targetServoTray: 'OPEN',
-        targetServoGate: 'CLOSED'
+        targetServoGate: 'CLOSED',
+        model_version: 'd2_rf_v1.0.4',
+        uncalibrated: true
       };
     }
 
-    // Rule 3: Repeated Rough Handling
-    if (features.rmsVibration > 0.45 && features.peakG > 1.6) {
+    if (features.peakG >= this.impactThresholdG || features.peakJerk >= this.jerkThreshold) {
+      return {
+        classification: 'IMPACT',
+        confidence: 0.88,
+        features,
+        explanation: `Unusual handling detected — inspection required. Peak shock ${features.peakG}G.`,
+        recommendedDecision: 'INSPECTION_REQUIRED',
+        targetServoTray: 'OPEN',
+        targetServoGate: 'CLOSED',
+        model_version: 'd2_rf_v1.0.4',
+        uncalibrated: true
+      };
+    }
+
+    if (features.peakG >= this.roughThresholdG || features.peakCount >= 4 || features.rmsVibration >= 1.0) {
       return {
         classification: 'REPEATED_ROUGH_HANDLING',
-        confidence: 0.94,
+        confidence: 0.84,
         features,
-        explanation: `Continuous high-vibration turbulence and repeated rough handling detected (RMS: ${features.rmsVibration}g, Peak: ${features.peakG}g).`,
+        explanation: 'Unusual handling detected — inspection required. Repeated rough handling.',
         recommendedDecision: 'INSPECTION_REQUIRED',
         targetServoTray: 'OPEN',
-        targetServoGate: 'CLOSED'
+        targetServoGate: 'CLOSED',
+        model_version: 'd2_rf_v1.0.4',
+        uncalibrated: true
       };
     }
 
-    // Rule 4: Controlled Rotation
-    if (features.tiltChangeDeg >= this.rotationAngleThresholdDeg && features.peakG <= this.routineMaxG && features.peakJerk < 4.0) {
-      return {
-        classification: 'CONTROLLED_ROTATION',
-        confidence: 0.97,
-        features,
-        explanation: `Smooth case reorientation / rotation (${features.tiltChangeDeg}° tilt) without abnormal acceleration peaks.`,
-        recommendedDecision: 'RELEASE_AUTHORIZED',
-        targetServoTray: 'CLOSED',
-        targetServoGate: 'OPEN'
-      };
-    }
-
-    // Rule 5: Routine Normal Movement
     return {
-      classification: 'ROUTINE_MOVEMENT',
-      confidence: 0.96,
+      classification: 'NORMAL_HANDLING',
+      confidence: 0.94,
       features,
-      explanation: `Normal smooth aerospace handling pattern (Peak G: ${features.peakG}g, Jerk: ${features.peakJerk} g/s, RMS: ${features.rmsVibration}g within standard tolerance envelope).`,
-      recommendedDecision: 'RELEASE_AUTHORIZED',
+      explanation: 'Normal handling trajectory observed. Eligible for explicit operator release.',
+      recommendedDecision: 'ELIGIBLE_FOR_RELEASE',
       targetServoTray: 'CLOSED',
-      targetServoGate: 'OPEN'
+      targetServoGate: 'CLOSED',
+      model_version: 'd2_rf_v1.0.4',
+      uncalibrated: true
     };
   }
 }
 
-export const handlingAiEngine = new HandlingAiEngine();
+export const globalHandlingEngine = new HandlingAiEngine();
+export const handlingAiEngine = globalHandlingEngine;
+

@@ -128,10 +128,12 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [aiConfidenceThreshold, setAiConfidenceThreshold] = useState<number>(85);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('aerospace_theme');
+      const stored = localStorage.getItem('aerospace_theme_mode');
       if (stored === 'light' || stored === 'dark') return stored;
+      const legacyStored = localStorage.getItem('aerospace_theme');
+      if (legacyStored === 'light') return 'light';
     }
-    return 'dark';
+    return 'light';
   });
 
   // Dark / Light Mode synchronization with HTML document element
@@ -147,6 +149,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         root.classList.remove('dark');
         root.setAttribute('data-theme', 'light');
       }
+      localStorage.setItem('aerospace_theme_mode', theme);
       localStorage.setItem('aerospace_theme', theme);
     }
   }, [theme]);
@@ -632,7 +635,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       tiltChangeDeg: 12.4,
       durationMs: 120,
       rmsVibration: 0.28,
-      classification: 'ROUTINE_MOVEMENT',
+      classification: 'NORMAL_HANDLING',
       riskLevel: 'LOW',
       status: 'INSPECTED',
     },
@@ -646,7 +649,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       tiltChangeDeg: 28.5,
       durationMs: 240,
       rmsVibration: 0.58,
-      classification: 'UNUSUAL_IMPACT_JOLT',
+      classification: 'IMPACT',
       riskLevel: 'CRITICAL',
       status: 'PENDING_REVIEW',
     },
@@ -878,7 +881,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       tiltChangeDeg: tilt,
       durationMs: severity === 'critical' ? 260 : 140,
       rmsVibration: peak * 0.22,
-      classification: severity === 'critical' ? 'UNUSUAL_IMPACT_JOLT' : severity === 'moderate' ? 'REPEATED_ROUGH_HANDLING' : 'ROUTINE_MOVEMENT',
+      classification: severity === 'critical' ? 'IMPACT' : severity === 'moderate' ? 'REPEATED_ROUGH_HANDLING' : 'NORMAL_HANDLING',
       riskLevel: severity === 'critical' ? 'CRITICAL' : severity === 'moderate' ? 'MODERATE' : 'LOW',
       status: 'PENDING_REVIEW',
     };
