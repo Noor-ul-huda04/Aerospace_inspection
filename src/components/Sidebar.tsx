@@ -112,18 +112,20 @@ export const Sidebar: React.FC = () => {
               onClick={() => setActiveTab(item.id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all group cursor-pointer ${
                 isActive 
-                  ? 'bg-sky-50 text-sky-800 border border-sky-300 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800 font-bold shadow-xs' 
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900/60'
+                  ? 'bg-sky-100/80 text-sky-950 border border-sky-300 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800 font-bold shadow-xs' 
+                  : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900/60'
               }`}
               title={isCollapsed ? item.label : undefined}
             >
               <Icon className={`w-4 h-4 shrink-0 transition-colors ${
-                isActive ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300'
+                isActive ? 'text-sky-700 dark:text-sky-400' : 'text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-300'
               }`} />
               
               {!isCollapsed && (
                 <div className="flex-1 flex items-center justify-between truncate">
-                  <span className="truncate">{item.label}</span>
+                  <span className={`truncate ${isActive ? 'text-sky-950 dark:text-sky-200 font-bold' : 'text-slate-800 dark:text-slate-300'}`}>
+                    {item.label}
+                  </span>
                   {item.badge !== undefined && (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold ${item.badgeColor || 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>
                       {item.badge}
@@ -140,14 +142,14 @@ export const Sidebar: React.FC = () => {
       <div className="px-2 pb-2">
         <button
           onClick={() => setShowHardwareModal(true)}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[11px] font-medium transition text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-500/20"
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[11px] font-medium transition text-emerald-800 dark:text-emerald-400 hover:bg-emerald-100/60 dark:hover:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-500/20 cursor-pointer"
           title="Hardware Hub & Test Rig"
         >
-          <Radio className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <Radio className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
           {!isCollapsed && (
             <div className="flex-1 flex items-center justify-between">
-              <span>Hardware Diagnostic</span>
-              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800">
+              <span className="text-emerald-900 dark:text-emerald-300 font-semibold">Hardware Diagnostic</span>
+              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800 font-bold">
                 217030
               </span>
             </div>

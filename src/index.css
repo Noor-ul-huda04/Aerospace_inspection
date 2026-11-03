@@ -258,26 +258,60 @@ html:not(.dark) .fixed.inset-0 > div {
   color: #0f172a !important;
 }
 
-/* Ensure buttons and badges with text-white or colored backgrounds ALWAYS keep crisp white text */
-button.text-white,
-button .text-white,
-button[class*="bg-cyan"],
-button[class*="bg-cyan"] *,
-button[class*="bg-sky"],
-button[class*="bg-sky"] *,
-button[class*="bg-blue"],
-button[class*="bg-blue"] *,
-button[class*="bg-emerald"],
-button[class*="bg-emerald"] *,
-button[class*="bg-rose"],
-button[class*="bg-rose"] *,
-button[class*="bg-amber"],
-button[class*="bg-amber"] *,
-[data-theme="light"] button.text-white,
-[data-theme="light"] button .text-white,
-.light button.text-white,
-.light button .text-white {
+/* Ensure solid filled buttons (e.g. 500, 600, 700) keep crisp white text */
+button[class*="bg-cyan-6"],
+button[class*="bg-cyan-7"],
+button[class*="bg-cyan-5"],
+button[class*="bg-sky-6"],
+button[class*="bg-sky-7"],
+button[class*="bg-blue-6"],
+button[class*="bg-blue-7"],
+button[class*="bg-emerald-6"],
+button[class*="bg-rose-6"],
+button[class*="bg-amber-6"],
+button[class*="bg-purple-6"] {
   color: #ffffff !important;
+}
+
+button[class*="bg-cyan-6"] *,
+button[class*="bg-cyan-7"] *,
+button[class*="bg-cyan-5"] *,
+button[class*="bg-sky-6"] *,
+button[class*="bg-sky-7"] *,
+button[class*="bg-blue-6"] *,
+button[class*="bg-blue-7"] *,
+button[class*="bg-emerald-6"] *,
+button[class*="bg-rose-6"] *,
+button[class*="bg-amber-6"] *,
+button[class*="bg-purple-6"] * {
+  color: #ffffff !important;
+}
+
+/* Light Theme active tabs and light-tint elements (bg-sky-50, bg-cyan-50, bg-emerald-50) must have high contrast text */
+[data-theme="light"] button.bg-sky-50,
+.light button.bg-sky-50,
+[data-theme="light"] .bg-sky-50,
+.light .bg-sky-50 {
+  color: #075985 !important;
+}
+
+[data-theme="light"] button.bg-sky-50 *,
+.light button.bg-sky-50 *,
+[data-theme="light"] .bg-sky-50 *,
+.light .bg-sky-50 * {
+  color: #0369a1 !important;
+}
+
+[data-theme="light"] button.hover\:bg-emerald-50:hover,
+.light button.hover\:bg-emerald-50:hover,
+[data-theme="light"] button[class*="border-emerald"],
+.light button[class*="border-emerald"] {
+  color: #047857 !important;
+}
+
+[data-theme="light"] button[class*="border-emerald"] span,
+.light button[class*="border-emerald"] span {
+  color: #047857 !important;
 }
 
 [data-theme="light"] .text-slate-100,
