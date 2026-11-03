@@ -363,11 +363,20 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     actuator_verification_timeout_sec: 3.0,
   });
 
-  const [thresholdHistory, setThresholdHistory] = useState<Array<{ timestamp: string; changedBy: string; changes: string }>>([
+  const [thresholdHistory, setThresholdHistory] = useState<Array<any>>([
     {
       timestamp: '2026-10-21 12:00',
       changedBy: 'Administrator',
-      changes: 'Initial policy baseline loaded from config/d2_policy.json'
+      updatedBy: 'Administrator',
+      changes: 'Initial policy baseline loaded from config/d2_policy.json',
+      changeReason: 'Initial policy baseline',
+      thresholds: {
+        shockThresholdG: 1.80,
+        criticalThresholdG: 2.50,
+        jerkThresholdGS: 12.0,
+        tiltCriticalDeg: 45.0,
+        staleTimeoutSec: 5.0
+      }
     }
   ]);
 
@@ -443,8 +452,9 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   // Audit logging helper
   const logAuditEvent = useCallback((action: string, componentId: string, partNumber: string, details: string) => {
+    const uniqueSuffix = `${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     const entry: AuditLogEntry = {
-      id: `AUD-${Date.now().toString(36).toUpperCase()}`,
+      id: `AUD-${Date.now().toString(36).toUpperCase()}-${uniqueSuffix}`,
       timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
       user: currentUserRole,
       role: currentUserRole,
@@ -927,14 +937,23 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   // Policy Thresholds Update
-  const updateThresholds = (newThresholds: Record<string, number>, changeReason: string) => {
+  const updateThresholds = (newThresholds: Record<string, number>, changeReason: string, rawThresholdObj?: any) => {
     setThresholds(newThresholds);
     const summary = Object.entries(newThresholds).map(([k, v]) => `${k}=${v}`).join(', ');
     setThresholdHistory(prev => [
       {
         timestamp: new Date().toISOString().slice(0, 16),
         changedBy: currentUserRole,
-        changes: `${changeReason} (${summary})`
+        updatedBy: currentUserRole,
+        changes: `${changeReason} (${summary})`,
+        changeReason,
+        thresholds: rawThresholdObj || {
+          shockThresholdG: newThresholds.shock_threshold_g ?? newThresholds.impact_shock_threshold_g ?? 1.80,
+          criticalThresholdG: newThresholds.critical_threshold_g ?? newThresholds.critical_impact_threshold_g ?? 2.50,
+          jerkThresholdGS: newThresholds.jerk_threshold_g_s ?? newThresholds.jerk_threshold_g_per_sec ?? 12.0,
+          tiltCriticalDeg: newThresholds.tilt_critical_deg ?? 45.0,
+          staleTimeoutSec: newThresholds.stale_threshold_sec ?? newThresholds.stale_telemetry_threshold_sec ?? 5.0
+        }
       },
       ...prev
     ]);
@@ -1204,7 +1223,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
             jerk_threshold_g_s: newT.jerkThresholdGS,
             tilt_critical_deg: newT.tiltCriticalDeg,
             stale_threshold_sec: newT.staleTimeoutSec
-          }, reason);
+          }, reason, newT);
         },
       }}
     >

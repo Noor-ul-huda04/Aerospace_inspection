@@ -76,20 +76,20 @@ export const EventsQuarantineView: React.FC = () => {
       )}
 
       {/* Header & Filter Controls */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4 text-slate-900 dark:text-slate-100">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
-              <Activity className="w-5 h-5 text-sky-400" />
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Activity className="w-5 h-5 text-sky-500 dark:text-sky-400" />
               Handling Events & Quality Quarantine Register
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Deterministic classifications, shock transients, and electro-mechanical limit switch records.
             </p>
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400">Total Events: {handlingMonitorEvents.length}</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">Total Events: {handlingMonitorEvents.length}</span>
           </div>
         </div>
 
@@ -99,7 +99,7 @@ export const EventsQuarantineView: React.FC = () => {
             <button
               onClick={() => setFilter('ALL')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                filter === 'ALL' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                filter === 'ALL' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               All Events ({handlingMonitorEvents.length})
@@ -107,7 +107,7 @@ export const EventsQuarantineView: React.FC = () => {
             <button
               onClick={() => setFilter('QUARANTINED')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                filter === 'QUARANTINED' ? 'bg-rose-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                filter === 'QUARANTINED' ? 'bg-rose-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Quarantine / Breaches
@@ -115,7 +115,7 @@ export const EventsQuarantineView: React.FC = () => {
             <button
               onClick={() => setFilter('CRITICAL')}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                filter === 'CRITICAL' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                filter === 'CRITICAL' ? 'bg-amber-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Critical Only
@@ -123,13 +123,13 @@ export const EventsQuarantineView: React.FC = () => {
           </div>
 
           <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search component or event ID..."
-              className="w-full pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-sky-500"
             />
           </div>
         </div>
@@ -138,7 +138,7 @@ export const EventsQuarantineView: React.FC = () => {
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-800 text-[11px] text-slate-400 uppercase tracking-wider font-semibold">
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
                 <th className="py-2.5 px-3">Event ID</th>
                 <th className="py-2.5 px-3">Timestamp</th>
                 <th className="py-2.5 px-3">Component / Part</th>
@@ -150,23 +150,23 @@ export const EventsQuarantineView: React.FC = () => {
                 <th className="py-2.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
               {filteredEvents.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-500 font-sans">
+                  <td colSpan={9} className="py-8 text-center text-slate-400 font-sans">
                     No events match the selected filter.
                   </td>
                 </tr>
               ) : (
                 filteredEvents.map((evt: HandlingMonitorEvent) => (
-                  <tr key={evt.id} className="hover:bg-slate-850/50 transition-colors">
-                    <td className="py-2.5 px-3 text-sky-400 font-bold">{evt.id}</td>
-                    <td className="py-2.5 px-3 text-slate-400 text-[11px]">
+                  <tr key={evt.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
+                    <td className="py-2.5 px-3 text-sky-600 dark:text-sky-400 font-bold">{evt.id}</td>
+                    <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 text-[11px]">
                       {new Date(evt.timestamp).toLocaleTimeString()}
                     </td>
                     <td className="py-2.5 px-3 font-sans">
-                      <div className="font-mono text-slate-200 font-semibold">{evt.componentId}</div>
-                      <div className="text-[11px] text-slate-400">{evt.partNumber}</div>
+                      <div className="font-mono text-slate-900 dark:text-slate-200 font-semibold">{evt.componentId}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{evt.partNumber}</div>
                     </td>
                     <td className="py-2.5 px-3 font-sans">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${

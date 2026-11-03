@@ -34,14 +34,14 @@ export const ComplianceModal: React.FC<ComplianceModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               onClick={handlePrint}
-              className="py-1 px-3 bg-slate-800 hover:bg-slate-700 text-xs font-mono text-slate-200 rounded border border-slate-600 flex items-center gap-1.5 transition-colors"
+              className="py-1 px-3 bg-white hover:bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-600 text-xs font-mono rounded border flex items-center gap-1.5 transition-colors shadow-xs"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print / Export</span>
             </button>
             <button
               onClick={onClose}
-              className="p-1 hover:bg-slate-800 text-slate-400 hover:text-slate-200 rounded transition-colors"
+              className="p-1 hover:bg-slate-100 text-slate-500 hover:text-slate-800 dark:hover:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200 rounded transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -172,7 +172,7 @@ export const ComplianceModal: React.FC<ComplianceModalProps> = ({
           </span>
           <button
             onClick={onClose}
-            className="py-1.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded font-medium transition-colors"
+            className="py-1.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 rounded font-medium transition-colors"
           >
             Close Viewer
           </button>

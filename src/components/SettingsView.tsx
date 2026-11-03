@@ -965,18 +965,32 @@ export const SettingsView: React.FC = () => {
                 Threshold Change Audit Log ({thresholdHistory.length})
               </span>
               <div className="max-h-36 overflow-y-auto space-y-1 pr-1 font-mono text-[11px]">
-                {thresholdHistory.map((h: any, i: number) => (
-                  <div key={i} className="p-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 rounded flex items-center justify-between text-slate-600 dark:text-slate-300">
-                    <div>
-                      <span className="font-bold text-sky-600 dark:text-sky-400">{h.updatedBy}</span>
-                      <span className="mx-1 text-slate-400">•</span>
-                      <span>Shock: {h.thresholds.shockThresholdG}G, Crit: {h.thresholds.criticalThresholdG}G, Stale: {h.thresholds.staleTimeoutSec}s</span>
-                      <span className="mx-1 text-slate-400">•</span>
-                      <span className="italic font-sans text-[10px] text-slate-500">{h.changeReason}</span>
+                {thresholdHistory.map((h: any, i: number) => {
+                  const updatedBy = h?.updatedBy || h?.changedBy || 'System';
+                  const shock = h?.thresholds?.shockThresholdG ?? h?.thresholds?.shock_threshold_g;
+                  const crit = h?.thresholds?.criticalThresholdG ?? h?.thresholds?.critical_impact_threshold_g;
+                  const stale = h?.thresholds?.staleTimeoutSec ?? h?.thresholds?.stale_threshold_sec;
+                  const changeDesc = h?.changeReason || h?.changes || 'Recalibration';
+
+                  return (
+                    <div key={i} className="p-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 rounded flex items-center justify-between text-slate-600 dark:text-slate-300">
+                      <div>
+                        <span className="font-bold text-sky-600 dark:text-sky-400">{updatedBy}</span>
+                        <span className="mx-1 text-slate-400">•</span>
+                        {shock !== undefined ? (
+                          <span>Shock: {shock}G, Crit: {crit ?? '-'}G, Stale: {stale ?? '-'}s</span>
+                        ) : (
+                          <span>{h?.changes || 'Policy threshold configuration updated'}</span>
+                        )}
+                        <span className="mx-1 text-slate-400">•</span>
+                        <span className="italic font-sans text-[10px] text-slate-500">{changeDesc}</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 font-sans">
+                        {h?.timestamp ? (new Date(h.timestamp).toString() !== 'Invalid Date' ? new Date(h.timestamp).toLocaleTimeString() : String(h.timestamp)) : ''}
+                      </span>
                     </div>
-                    <span className="text-[10px] text-slate-400 font-sans">{new Date(h.timestamp).toLocaleTimeString()}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

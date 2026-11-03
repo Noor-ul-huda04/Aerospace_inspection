@@ -147,7 +147,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({ event, onClo
         <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
           <button
             onClick={exportJson}
-            className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-lg border border-slate-700 flex items-center gap-1.5 transition-colors"
+            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 dark:border-slate-700 text-xs font-semibold rounded-lg border flex items-center gap-1.5 transition-colors"
           >
             <Download className="w-3.5 h-3.5" />
             Export Event JSON
@@ -155,7 +155,7 @@ export const EventDetailModal: React.FC<EventDetailModalProps> = ({ event, onClo
 
           <button
             onClick={onClose}
-            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 transition-colors"
+            className="px-4 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs font-semibold rounded-lg border transition-colors"
           >
             Close
           </button>

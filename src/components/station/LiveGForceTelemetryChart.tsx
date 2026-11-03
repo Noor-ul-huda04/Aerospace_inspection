@@ -163,7 +163,7 @@ export const LiveGForceTelemetryChart: React.FC = () => {
       </div>
 
       {/* SVG Waveform Chart */}
-      <div className="relative w-full h-40 bg-slate-950 rounded-lg overflow-hidden border border-slate-800 p-2">
+      <div className="relative w-full h-40 bg-slate-50 dark:bg-slate-950 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 p-2">
         <svg 
           viewBox={`0 0 ${chartWidth} ${chartHeight}`} 
           preserveAspectRatio="none" 

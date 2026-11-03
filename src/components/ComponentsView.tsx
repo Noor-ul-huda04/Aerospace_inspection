@@ -77,10 +77,11 @@ export const ComponentsView: React.FC = () => {
 
         <button
           onClick={() => setIsAddComponentModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow transition cursor-pointer shrink-0"
+          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white !text-white font-bold text-xs shadow transition cursor-pointer shrink-0"
+          style={{ color: '#ffffff' }}
         >
-          <Plus className="w-4 h-4" />
-          <span>Register New Component</span>
+          <Plus className="w-4 h-4 text-white" style={{ color: '#ffffff' }} />
+          <span className="text-white !text-white font-bold" style={{ color: '#ffffff' }}>Register New Component</span>
         </button>
       </div>
 
@@ -184,10 +185,11 @@ export const ComponentsView: React.FC = () => {
                   setSelectedComponentForInspection(comp);
                   setActiveTab('ai_inspection');
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold shadow-sm cursor-pointer transition"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-bold shadow-sm cursor-pointer transition"
+                style={{ color: '#ffffff' }}
               >
-                <ScanSearch className="w-3.5 h-3.5" />
-                <span>Run AI Scan</span>
+                <ScanSearch className="w-3.5 h-3.5 text-white" style={{ color: '#ffffff' }} />
+                <span className="text-white !text-white font-bold" style={{ color: '#ffffff' }}>Run AI Scan</span>
               </button>
             </div>
           </div>

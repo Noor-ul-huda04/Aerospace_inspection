@@ -148,6 +148,61 @@ html:not(.dark) .bg-\[\#0a1224\] {
   background-color: #ffffff !important;
 }
 
+/* Light Theme: Replace Black / Dark Slate with Crisp White & Light Surfaces */
+[data-theme="light"] :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-950,
+.light :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-950,
+html:not(.dark) :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-950,
+[data-theme="light"] :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-900,
+.light :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-900,
+html:not(.dark) :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-900,
+[data-theme="light"] :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-850,
+.light :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-850,
+html:not(.dark) :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-slate-850,
+[data-theme="light"] :not([class*="fixed inset-0"]):not([class*="backdrop-blur"]).bg-black,
+.light :not([class*="fixed inset-0"]).bg-black,
+html:not(.dark) :not([class*="fixed inset-0"]).bg-black {
+  background-color: #ffffff !important;
+}
+
+[data-theme="light"] .bg-slate-950\/80,
+.light .bg-slate-950\/80,
+[data-theme="light"] .bg-slate-950\/70,
+.light .bg-slate-950\/70,
+[data-theme="light"] .bg-slate-950\/60,
+.light .bg-slate-950\/60,
+[data-theme="light"] .bg-slate-950\/40,
+.light .bg-slate-950\/40,
+[data-theme="light"] .bg-slate-900\/80,
+.light .bg-slate-900\/80,
+[data-theme="light"] .bg-slate-900\/70,
+.light .bg-slate-900\/70,
+[data-theme="light"] .bg-slate-900\/60,
+.light .bg-slate-900\/60,
+[data-theme="light"] .bg-slate-900\/50,
+.light .bg-slate-900\/50,
+[data-theme="light"] .bg-slate-900\/40,
+.light .bg-slate-900\/40,
+[data-theme="light"] .bg-slate-850\/50,
+.light .bg-slate-850\/50 {
+  background-color: #f8fafc !important;
+}
+
+/* Modal and dialog cards in light mode */
+[data-theme="light"] .fixed.inset-0 > div,
+.light .fixed.inset-0 > div,
+html:not(.dark) .fixed.inset-0 > div {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #e2e8f0 !important;
+}
+
+[data-theme="light"] .fixed.inset-0 h2,
+.light .fixed.inset-0 h2,
+[data-theme="light"] .fixed.inset-0 h3,
+.light .fixed.inset-0 h3 {
+  color: #0f172a !important;
+}
+
 /* Gradients for Light Mode */
 [data-theme="light"] .from-\[\#0d182e\],
 .light .from-\[\#0d182e\],
@@ -203,9 +258,21 @@ html:not(.dark) .bg-\[\#0a1224\] {
   color: #0f172a !important;
 }
 
-/* Ensure buttons and badges with text-white ALWAYS keep crisp white text */
+/* Ensure buttons and badges with text-white or colored backgrounds ALWAYS keep crisp white text */
 button.text-white,
 button .text-white,
+button[class*="bg-cyan"],
+button[class*="bg-cyan"] *,
+button[class*="bg-sky"],
+button[class*="bg-sky"] *,
+button[class*="bg-blue"],
+button[class*="bg-blue"] *,
+button[class*="bg-emerald"],
+button[class*="bg-emerald"] *,
+button[class*="bg-rose"],
+button[class*="bg-rose"] *,
+button[class*="bg-amber"],
+button[class*="bg-amber"] *,
 [data-theme="light"] button.text-white,
 [data-theme="light"] button .text-white,
 .light button.text-white,

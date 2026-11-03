@@ -191,6 +191,61 @@ export class HandlingAiEngine {
   }
 
   /**
+   * Local classification matching D2 Decision rules for offline and unit test verification.
+   */
+  public classifyHandling(windowSamples?: AccelSample[]): {
+    classification: HandlingClassification | 'REVIEW_REQUIRED';
+    recommendedDecision: InspectionDecision;
+    targetServoTray: 'OPEN' | 'CLOSED';
+    targetServoGate: 'OPEN' | 'CLOSED';
+    features: HandlingFeatures;
+  } {
+    const features = this.extractFeatures(windowSamples);
+    const rawFeats = this.extractWindowFeatures(windowSamples);
+    const peak = rawFeats[0];
+    const pulseDur = rawFeats[3];
+    const peaks = rawFeats[4];
+
+    if (peak <= 1.6 && pulseDur < 0.05) {
+      return {
+        classification: 'NORMAL_HANDLING',
+        recommendedDecision: 'ELIGIBLE_FOR_RELEASE',
+        targetServoTray: 'CLOSED',
+        targetServoGate: 'CLOSED',
+        features
+      };
+    }
+
+    if (peak >= 2.0 || rawFeats[2] >= 100.0) {
+      if (pulseDur >= 0.07 || peaks >= 4) {
+        return {
+          classification: 'REPEATED_ROUGH_HANDLING',
+          recommendedDecision: 'INSPECTION_REQUIRED',
+          targetServoTray: 'OPEN',
+          targetServoGate: 'CLOSED',
+          features
+        };
+      } else {
+        return {
+          classification: 'IMPACT',
+          recommendedDecision: 'INSPECTION_REQUIRED',
+          targetServoTray: 'OPEN',
+          targetServoGate: 'CLOSED',
+          features
+        };
+      }
+    }
+
+    return {
+      classification: 'NORMAL_HANDLING',
+      recommendedDecision: 'ELIGIBLE_FOR_RELEASE',
+      targetServoTray: 'CLOSED',
+      targetServoGate: 'CLOSED',
+      features
+    };
+  }
+
+  /**
    * Calls Python ML Inference API to classify 400 Hz window.
    * No hardcoded scores or threshold conditionals are executed on the TS side.
    */

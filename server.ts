@@ -1,3 +1,7 @@
+import dotenv from 'dotenv';
+dotenv.config();
+dotenv.config({ path: '.env.example' });
+
 import express from 'express';
 import http from 'node:http';
 import { spawn } from 'node:child_process';

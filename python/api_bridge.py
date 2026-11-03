@@ -162,6 +162,16 @@ def main():
             else:
                 res = run_ml_inference([], is_clipped=is_clipped, is_low_rate=is_low_rate, missing_history=missing_history if not (is_clipped or is_low_rate) else False, uncertain_id=uncertain_id)
             result = {"status": "SUCCESS", "data": res, "result": res}
+        elif action in ["vision_inspect", "inspect_component"]:
+            from python.gemini_inspection import run_inspection
+            result = run_inspection(payload)
+            if isinstance(result, dict) and "status" not in result:
+                result["status"] = "SUCCESS"
+        elif action in ["vision_detect", "compare_reference"]:
+            from python.compare_reference import run_compare_reference
+            result = run_compare_reference(payload)
+            if isinstance(result, dict) and "status" not in result:
+                result["status"] = "SUCCESS"
         else:
             result = handle_get_station_hardware_status()
 

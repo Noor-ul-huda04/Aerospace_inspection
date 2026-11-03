@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { usePhysicalAi } from '../context/AerospaceContext';
 import { 
   AerospaceComponent, 
@@ -60,6 +60,12 @@ export const AiInspectionWorkspace: React.FC = () => {
     setComparisonResult(null);
     setSignOffComplete(false);
   };
+
+  useEffect(() => {
+    if (selectedComponentForInspection && selectedComponentForInspection.id !== activeComp.id) {
+      handleComponentSelect(selectedComponentForInspection);
+    }
+  }, [selectedComponentForInspection]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, isReference = false) => {
     const file = e.target.files?.[0];

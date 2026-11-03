@@ -158,8 +158,8 @@ export const AuditHistoryView: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-[#111a2e]/60 transition">
+                  filteredLogs.map((log, index) => (
+                    <tr key={`${log.id}-${index}`} className="hover:bg-slate-50 dark:hover:bg-[#111a2e]/60 transition">
                       <td className="py-2.5 px-3 whitespace-nowrap text-slate-500 font-mono text-[11px]">
                         {log.timestamp}
                       </td>
