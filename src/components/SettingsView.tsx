@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { usePhysicalAi } from '../context/AerospaceContext';
+import { useAerospace, usePhysicalAi } from '../context/AerospaceContext';
 import { deviceService } from '../services/devices/DeviceService';
 import { DeviceAdapterStatus, HardwareBomItem } from '../services/devices/DeviceTypes';
 import { 
@@ -37,8 +37,19 @@ export const SettingsView: React.FC = () => {
     resetDemoData,
     currentUserRole,
     operatingMode,
-    setOperatingMode
-  } = usePhysicalAi();
+    setOperatingMode,
+    policyThresholds,
+    updatePolicyThresholds,
+    thresholdHistory
+  } = useAerospace();
+
+  const [editShockG, setEditShockG] = useState(policyThresholds.shockThresholdG);
+  const [editCriticalG, setEditCriticalG] = useState(policyThresholds.criticalThresholdG);
+  const [editJerk, setEditJerk] = useState(policyThresholds.jerkThresholdGS);
+  const [editTilt, setEditTilt] = useState(policyThresholds.tiltCriticalDeg);
+  const [editStaleSec, setEditStaleSec] = useState(policyThresholds.staleTimeoutSec);
+  const [thresholdReason, setThresholdReason] = useState('');
+  const [thresholdSaveMsg, setThresholdSaveMsg] = useState(false);
 
   const [activeAdapterId, setActiveAdapterId] = useState<string>(deviceService.getActiveAdapterId());
   const [adapterStatus, setAdapterStatus] = useState<DeviceAdapterStatus>(deviceService.getStatus());
@@ -820,6 +831,169 @@ export const SettingsView: React.FC = () => {
           <div className="text-[11px] text-slate-500 pt-2 border-t border-slate-100 dark:border-slate-800">
             Conforms to AS9100 Rev D NDT Decision Support Standards.
           </div>
+        </div>
+
+        {/* Deterministic Decision Thresholds & Policy Editor */}
+        <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 shadow-sm md:col-span-2">
+          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div className="flex items-center gap-2">
+              <Sliders className="w-5 h-5 text-sky-500" />
+              <div>
+                <h3 className="font-bold text-slate-900 dark:text-white text-xs uppercase tracking-wider">
+                  Deterministic Handling Policy &amp; Safety Thresholds
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Single source of truth from config/d2_policy.json. Evaluated immediately upon beacon packet arrival.
+                </p>
+              </div>
+            </div>
+            <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              Role: {currentUserRole}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Shock Threshold</label>
+              <div className="flex items-center gap-1 font-mono">
+                <input
+                  type="number"
+                  step="0.05"
+                  value={editShockG}
+                  onChange={(e) => setEditShockG(Number(e.target.value))}
+                  className="w-full px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-100 font-bold"
+                />
+                <span className="text-xs text-slate-400">G</span>
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Critical Threshold</label>
+              <div className="flex items-center gap-1 font-mono">
+                <input
+                  type="number"
+                  step="0.05"
+                  value={editCriticalG}
+                  onChange={(e) => setEditCriticalG(Number(e.target.value))}
+                  className="w-full px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-100 font-bold"
+                />
+                <span className="text-xs text-slate-400">G</span>
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Jerk Threshold</label>
+              <div className="flex items-center gap-1 font-mono">
+                <input
+                  type="number"
+                  step="0.5"
+                  value={editJerk}
+                  onChange={(e) => setEditJerk(Number(e.target.value))}
+                  className="w-full px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-100 font-bold"
+                />
+                <span className="text-xs text-slate-400">G/s</span>
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Tilt Critical Angle</label>
+              <div className="flex items-center gap-1 font-mono">
+                <input
+                  type="number"
+                  step="1"
+                  value={editTilt}
+                  onChange={(e) => setEditTilt(Number(e.target.value))}
+                  className="w-full px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-100 font-bold"
+                />
+                <span className="text-xs text-slate-400">°</span>
+              </div>
+            </div>
+
+            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Stale Telemetry Timeout</label>
+              <div className="flex items-center gap-1 font-mono">
+                <input
+                  type="number"
+                  step="0.5"
+                  value={editStaleSec}
+                  onChange={(e) => setEditStaleSec(Number(e.target.value))}
+                  className="w-full px-2 py-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-100 font-bold"
+                />
+                <span className="text-xs text-slate-400">sec</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+            <input
+              type="text"
+              value={thresholdReason}
+              onChange={(e) => setThresholdReason(e.target.value)}
+              placeholder="Mandatory engineering reason for threshold calibration change..."
+              className="flex-1 px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-slate-200"
+            />
+            <button
+              onClick={() => {
+                updatePolicyThresholds({
+                  ...policyThresholds,
+                  shockThresholdG: editShockG,
+                  criticalThresholdG: editCriticalG,
+                  jerkThresholdGS: editJerk,
+                  tiltCriticalDeg: editTilt,
+                  staleTimeoutSec: editStaleSec
+                }, currentUserRole, thresholdReason || 'Standard rig recalibration');
+                setThresholdSaveMsg(true);
+                setTimeout(() => setThresholdSaveMsg(false), 3000);
+              }}
+              className="px-4 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg shadow-sm flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Save &amp; Audit Log
+            </button>
+          </div>
+
+          {thresholdSaveMsg && (
+            <div className="p-2 rounded bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs">
+              Policy thresholds updated and committed to station audit registry.
+            </div>
+          )}
+
+          {/* Change History Table */}
+          {thresholdHistory.length > 0 && (
+            <div className="space-y-1.5 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+                Threshold Change Audit Log ({thresholdHistory.length})
+              </span>
+              <div className="max-h-36 overflow-y-auto space-y-1 pr-1 font-mono text-[11px]">
+                {thresholdHistory.map((h: any, i: number) => (
+                  <div key={i} className="p-2 bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/80 rounded flex items-center justify-between text-slate-600 dark:text-slate-300">
+                    <div>
+                      <span className="font-bold text-sky-600 dark:text-sky-400">{h.updatedBy}</span>
+                      <span className="mx-1 text-slate-400">•</span>
+                      <span>Shock: {h.thresholds.shockThresholdG}G, Crit: {h.thresholds.criticalThresholdG}G, Stale: {h.thresholds.staleTimeoutSec}s</span>
+                      <span className="mx-1 text-slate-400">•</span>
+                      <span className="italic font-sans text-[10px] text-slate-500">{h.changeReason}</span>
+                    </div>
+                    <span className="text-[10px] text-slate-400 font-sans">{new Date(h.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Hardware Clarifications Banner */}
+        <div className="bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4 md:col-span-2 text-xs space-y-1">
+          <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+            <Cpu className="w-4 h-4 text-sky-500" />
+            <span>Hardware Rig Clarifications (D2 Demonstration Rig)</span>
+          </div>
+          <p className="text-slate-600 dark:text-slate-400">
+            <strong>Equipped:</strong> 1x KKM S5 BLE Beacon (~2.5 Hz), 1x GAO 217030 Gateway, 1x ESP32-WROOM-32 Controller, 1x PCA9685 PWM Driver, 2x MG996R Servos (Tray + Gate), 2x ME-8108 Limit Switches, 1x Latching E-Stop (1NO+1NC).
+          </p>
+          <p className="text-slate-500 text-[11px]">
+            <strong>Explicitly Not Equipped:</strong> Conveyor, PLC, RFID portal reader, ceiling anchors, or automated floor-plan tracking.
+          </p>
         </div>
 
         {/* UI Theme & Data Reset */}

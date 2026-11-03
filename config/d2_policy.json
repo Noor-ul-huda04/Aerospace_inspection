@@ -1,30 +1,75 @@
 {
   "system_name": "D2 Aerospace Component Handling Inspection Demonstration Rig",
-  "disclaimer": "Demonstration rig. Not a certified aerospace or airworthiness system.",
-  "model_version": "d2_rf_v1.0.4",
+  "disclaimer": "Demonstration system, not a certified aerospace safety system.",
+  "model_version": "d2_rf_v2.0.0",
   "classes": [
     "NORMAL_HANDLING",
     "IMPACT",
     "REPEATED_ROUGH_HANDLING"
   ],
   "decision_thresholds": {
+    "routine_handling_max_g": 1.40,
+    "moderate_shock_threshold_g": 1.80,
+    "impact_shock_threshold_g": 2.20,
+    "critical_impact_threshold_g": 2.50,
+    "jerk_threshold_g_per_sec": 12.0,
+    "rms_vibration_threshold_g": 0.85,
+    "tilt_warning_deg": 30.0,
+    "tilt_critical_deg": 45.0,
     "impact_or_rough_score_min": 0.80,
     "normal_handling_score_min": 0.90
   },
   "sensor_limits": {
     "accel_range_g": 16.0,
     "clipping_threshold_g": 15.9,
-    "max_jerk_g_per_sec": 50.0
+    "max_jerk_g_per_sec": 50.0,
+    "min_battery_percent_warning": 20
   },
   "timing_limits": {
-    "heartbeat_timeout_sec": 5.0,
-    "movement_timeout_sec": 3.0,
-    "command_expiry_sec": 10.0
+    "stale_telemetry_threshold_sec": 5.0,
+    "actuator_verification_timeout_sec": 3.0,
+    "controller_heartbeat_timeout_sec": 2.0,
+    "command_expiry_sec": 10.0,
+    "watchdog_timeout_ms": 2500
   },
   "hardware": {
     "ble_nodes": 1,
+    "beacon_model": "KKM S5 / W8 Waterproof Sensor Beacon",
+    "gateway_model": "GAO 217030 BLE Gateway",
+    "station_controller": "ESP32-WROOM-32 with PCA9685 PWM Driver",
     "servos": 2,
+    "servo_model": "MG996R Metal Gear High-Torque Servos (PWM 50Hz, to be verified)",
     "position_switches": 2,
-    "sampling_rate_hz": 400
+    "switch_model": "ME-8108 Roller Lever Rotary Limit Switches",
+    "estop_hardware": "Latching Push-Pull Emergency Stop (1NO+1NC) + Manual Reset",
+    "test_surface": "Neoprene Padded Test Surface (0.75 x 0.55 m Guarded Rig)",
+    "enclosure": "Foam-Lined Dummy Aerospace Component Case",
+    "sampling_rate_hz": 2.5,
+    "sampling_rate_min_hz": 1.0,
+    "sampling_rate_max_hz": 10.0
+  },
+  "beacons": {
+    "C3:44:88:A1:01:92": {
+      "component_id": "COMP-TB88-001",
+      "component_name": "High-Pressure Turbine Blade",
+      "part_number": "TB-8840-HP",
+      "material": "CMSX-4 Single-Crystal Superalloy",
+      "spec": "AS9100 Rev D - Critical Rotating Hardware"
+    },
+    "D4:55:92:B2:02:45": {
+      "component_id": "COMP-WS92-002",
+      "component_name": "Composite Wing Spar Section",
+      "part_number": "WS-9210-CF",
+      "material": "CFRP Carbon Fiber Composite",
+      "spec": "AS9100 Rev D - Primary Flight Aerostructure"
+    }
+  },
+  "optional_features": {
+    "camera_inspection": true,
+    "barcode_reader": false,
+    "conveyor_automation": false,
+    "plc_integration": false,
+    "rfid_portal_reader": false,
+    "spatial_anchor_tracking": false
   }
 }

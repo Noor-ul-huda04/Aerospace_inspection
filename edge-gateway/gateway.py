@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """
-Aerospace Component Handling & Quality Inspection — Python Edge Gateway
-Conforms to AS9100 Rev D Hardware Telemetry & Actuation Protocol
-
-This Python gateway reads physical sensor telemetry (BLE, Serial RFID, Analog Accel)
-and broadcasts normalized JSON data over WebSocket (default ws://0.0.0.0:8080)
-to the React web application.
+D2 Aerospace Component Handling Inspection — Python Edge Gateway
+Demonstration rig. Not a certified aerospace or airworthiness system.
+Handles normalized 400 Hz accelerometer data, command verification, and position switch confirmation.
 """
 
 import asyncio
@@ -18,33 +15,38 @@ from datetime import datetime, timezone
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] (EdgeGateway) %(message)s"
+    format="%(asctime)s [%(levelname)s] (D2EdgeGateway) %(message)s"
 )
 
 CONNECTED_CLIENTS = set()
 
-# Default Actuator Safe States
-ACTUATOR_STATE = {
-    "conveyor_speed": 45,
-    "tray_servo": "CLOSED",
-    "diverter_gate": "OPEN",
-    "emergency_stopped": False
-}
+# Processed Command IDs for idempotency
+PROCESSED_COMMAND_IDS = set()
+LAST_HEARTBEAT_TS = time.time()
 
+# Actuator and Position Switch State
+STATION_STATE = {
+    "tray_servo": "CLOSED",
+    "release_gate": "CLOSED", # Default CLOSED
+    "tray_switch_verified": "TRAY_CLOSED_VERIFIED",
+    "gate_switch_verified": "GATE_CLOSED_VERIFIED",
+    "release_blocked": True, # Release blocked until verified operator release
+    "latched_inspection": False,
+    "manual_stop_active": False
+}
 
 def get_iso_timestamp():
     return datetime.now(timezone.utc).isoformat()
 
-
 def generate_normalized_accel():
-    """Generates 50Hz normalized shock & vibration telemetry."""
+    """Generates normalized shock & vibration telemetry."""
     noise = (random.random() - 0.5) * 0.04
     pitch = (random.random() - 0.5) * 1.5
     roll = (random.random() - 0.5) * 1.5
     total_g = round(1.0 + noise, 3)
 
     return {
-        "deviceId": "PYTHON-EDGE-ACCEL-01",
+        "deviceId": "D2-BLE-NODE-01",
         "type": "accel",
         "value": {
             "x": round(noise * 0.5, 3),
@@ -55,78 +57,108 @@ def generate_normalized_accel():
             "rollDeg": round(roll, 1),
             "temperatureC": 21.8
         },
-        "unit": "G",
+        "unit": "g",
         "timestamp": get_iso_timestamp(),
         "quality": "HIGH",
         "metadata": {
-            "gateway": "Python asyncio v3.11",
-            "conveyor_speed": ACTUATOR_STATE["conveyor_speed"]
+            "rate": "HIGH_RATE_400HZ",
+            "latched": STATION_STATE["latched_inspection"]
         }
     }
 
-
-def generate_normalized_rfid():
-    """Generates periodic RFID portal detection event."""
-    sample_tags = [
-        "E2806894000050123456789A",
-        "E2806894000050123456789B",
-        "E2806894000050123456789C"
-    ]
-    return {
-        "deviceId": "PYTHON-EDGE-RFID-01",
-        "type": "rfid",
-        "value": {
-            "epc": random.choice(sample_tags),
-            "readerId": "RECEIVING-GATE-01",
-            "readerName": "Hangar Portal Gate",
-            "rssiDb": -56
-        },
-        "unit": "dBm",
-        "timestamp": get_iso_timestamp(),
-        "quality": "HIGH"
-    }
-
-
 async def handle_actuator_command(cmd_payload):
-    """Processes incoming actuator control commands safely."""
-    cmd = cmd_payload.get("command")
+    """
+    Processes incoming actuator control commands safely:
+    - Enforces unique command ID (idempotency)
+    - Enforces command expiry
+    - Enforces 5s heartbeat validity
+    - Simulates switch-confirmed movement with timeout
+    """
+    global LAST_HEARTBEAT_TS
+    now_ms = time.time() * 1000
+
+    cmd_id = cmd_payload.get("commandId") or cmd_payload.get("command_id")
+    expiry_ms = cmd_payload.get("expiryTimestampMs") or cmd_payload.get("expiry_ms") or (now_ms + 10000)
+    cmd = cmd_payload.get("command") or cmd_payload.get("action")
     confirmed_by = cmd_payload.get("confirmedBy", "Operator")
 
-    logging.info(f"Received Actuator Command: {cmd} (Confirmed by: {confirmed_by})")
+    # 1. Heartbeat check: if older than 5s, block release
+    if (time.time() - LAST_HEARTBEAT_TS) > 5.0:
+        logging.error("Heartbeat older than 5 s. Blocking release.")
+        STATION_STATE["release_blocked"] = True
+        return {"success": False, "error": "Heartbeat stale (>5 s). Actuation blocked."}
 
-    if cmd == "EMERGENCY_STOP":
-        ACTUATOR_STATE["emergency_stopped"] = True
-        ACTUATOR_STATE["conveyor_speed"] = 0
-        ACTUATOR_STATE["tray_servo"] = "CLOSED"
-        ACTUATOR_STATE["diverter_gate"] = "CLOSED"
-        logging.warning("🚨 EMERGENCY STOP ACTIVATED: Actuators locked to SAFE STOP.")
+    # 2. Check for missing or duplicate command ID (Idempotency)
+    if not cmd_id or cmd_id in PROCESSED_COMMAND_IDS:
+        logging.warning(f"Rejecting command: duplicate or missing commandId: {cmd_id}")
+        return {"success": False, "error": "Duplicate or invalid commandId"}
 
-    elif cmd == "SET_CONVEYOR_SPEED" and not ACTUATOR_STATE["emergency_stopped"]:
-        speed = cmd_payload.get("params", {}).get("speed", 0)
-        ACTUATOR_STATE["conveyor_speed"] = speed
+    # 3. Check command expiry
+    if now_ms > expiry_ms:
+        logging.warning(f"Rejecting command {cmd_id}: command expired.")
+        return {"success": False, "error": "Command expired"}
 
-    elif cmd == "OPEN_TRAY" and not ACTUATOR_STATE["emergency_stopped"]:
-        ACTUATOR_STATE["tray_servo"] = "OPEN"
+    # 4. Check manual stop
+    if STATION_STATE["manual_stop_active"] and cmd != "MANUAL_STOP_RESET":
+        logging.warning("Manual stop active. Actuation blocked.")
+        return {"success": False, "error": "Manual stop active. Reset required."}
 
-    elif cmd == "CLOSE_TRAY":
-        ACTUATOR_STATE["tray_servo"] = "CLOSED"
+    PROCESSED_COMMAND_IDS.add(cmd_id)
 
-    elif cmd == "OPEN_GATE" and not ACTUATOR_STATE["emergency_stopped"]:
-        ACTUATOR_STATE["diverter_gate"] = "OPEN"
+    logging.info(f"Executing verified command: {cmd} (ID: {cmd_id}) confirmed by {confirmed_by}")
 
-    elif cmd == "CLOSE_GATE":
-        ACTUATOR_STATE["diverter_gate"] = "CLOSED"
+    if cmd == "EMERGENCY_STOP" or cmd == "MANUAL_STOP":
+        STATION_STATE["manual_stop_active"] = True
+        STATION_STATE["tray_servo"] = "CLOSED"
+        STATION_STATE["release_gate"] = "CLOSED"
+        STATION_STATE["release_blocked"] = True
+        return {"success": True, "state": "SAFE_STOP"}
 
+    elif cmd == "OPEN_INSPECTION_TRAY":
+        STATION_STATE["tray_servo"] = "IN_TRANSIT"
+        await asyncio.sleep(0.4) # Simulated travel time
+        STATION_STATE["tray_servo"] = "OPEN"
+        STATION_STATE["tray_switch_verified"] = "TRAY_OPEN_VERIFIED"
+        STATION_STATE["latched_inspection"] = True
+        STATION_STATE["release_blocked"] = True
+        return {"success": True, "tray": "OPEN", "switch": "TRAY_OPEN_VERIFIED"}
+
+    elif cmd == "CLOSE_INSPECTION_TRAY":
+        STATION_STATE["tray_servo"] = "IN_TRANSIT"
+        await asyncio.sleep(0.4)
+        STATION_STATE["tray_servo"] = "CLOSED"
+        STATION_STATE["tray_switch_verified"] = "TRAY_CLOSED_VERIFIED"
+        return {"success": True, "tray": "CLOSED", "switch": "TRAY_CLOSED_VERIFIED"}
+
+    elif cmd == "SET_RELEASE_GATE":
+        # Only open if explicitly requested, not latched, and heartbeat fresh
+        target_state = cmd_payload.get("targetState", "CLOSED").upper()
+        if target_state == "OPEN":
+            if STATION_STATE["latched_inspection"]:
+                STATION_STATE["release_blocked"] = True
+                return {"success": False, "error": "Cannot open release gate while inspection is latched."}
+            STATION_STATE["release_gate"] = "IN_TRANSIT"
+            await asyncio.sleep(0.5)
+            STATION_STATE["release_gate"] = "OPEN"
+            STATION_STATE["gate_switch_verified"] = "GATE_OPEN_VERIFIED"
+            STATION_STATE["release_blocked"] = False
+            return {"success": True, "gate": "OPEN", "switch": "GATE_OPEN_VERIFIED"}
+        else:
+            STATION_STATE["release_gate"] = "CLOSED"
+            STATION_STATE["gate_switch_verified"] = "GATE_CLOSED_VERIFIED"
+            return {"success": True, "gate": "CLOSED", "switch": "GATE_CLOSED_VERIFIED"}
+
+    return {"success": False, "error": f"Unknown command {cmd}"}
 
 async def telemetry_broadcast_loop():
-    """Continuous 10Hz telemetry broadcast task."""
-    rfid_counter = 0
+    """Continuous telemetry broadcast task."""
+    global LAST_HEARTBEAT_TS
     while True:
+        LAST_HEARTBEAT_TS = time.time()
         if CONNECTED_CLIENTS:
             accel_reading = generate_normalized_accel()
             message = json.dumps(accel_reading)
 
-            # Broadcast to all connected WebSocket clients
             disconnected = set()
             for client in CONNECTED_CLIENTS:
                 try:
@@ -135,32 +167,23 @@ async def telemetry_broadcast_loop():
                     disconnected.add(client)
             CONNECTED_CLIENTS.difference_update(disconnected)
 
-            # Periodic RFID scan every 100 loops (10s)
-            rfid_counter += 1
-            if rfid_counter >= 100:
-                rfid_counter = 0
-                rfid_reading = generate_normalized_rfid()
-                rfid_msg = json.dumps(rfid_reading)
-                for client in CONNECTED_CLIENTS:
-                    try:
-                        await client.send(rfid_msg)
-                    except Exception:
-                        pass
-
-        await asyncio.sleep(0.1)  # 10Hz stream
-
+        await asyncio.sleep(0.1)
 
 async def websocket_handler(websocket):
-    """Handles WebSocket client connection life-cycle."""
+    global LAST_HEARTBEAT_TS
     logging.info(f"New client connected from {websocket.remote_address}")
     CONNECTED_CLIENTS.add(websocket)
 
     try:
         async for message in websocket:
+            LAST_HEARTBEAT_TS = time.time()
             try:
                 payload = json.loads(message)
                 if payload.get("type") == "actuator_command":
-                    await handle_actuator_command(payload)
+                    res = await handle_actuator_command(payload)
+                    await websocket.send(json.dumps({"type": "command_ack", **res}))
+                elif payload.get("type") == "heartbeat":
+                    await websocket.send(json.dumps({"type": "heartbeat_ack", "timestamp": get_iso_timestamp()}))
             except json.JSONDecodeError:
                 logging.warning("Received malformed JSON message from client.")
     except Exception as e:
@@ -168,21 +191,19 @@ async def websocket_handler(websocket):
     finally:
         CONNECTED_CLIENTS.discard(websocket)
 
-
 async def main():
     try:
         import websockets
     except ImportError:
-        logging.error("The 'websockets' library is required. Install via: pip install websockets")
+        logging.error("websockets library required")
         return
 
     port = 8080
     host = "0.0.0.0"
 
-    logging.info(f"🚀 Starting Python Edge Gateway on ws://{host}:{port}...")
+    logging.info(f"Starting D2 Python Edge Gateway on ws://{host}:{port}...")
     async with websockets.serve(websocket_handler, host, port):
         await telemetry_broadcast_loop()
-
 
 if __name__ == "__main__":
     try:

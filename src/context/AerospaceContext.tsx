@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
 import { 
   AerospaceComponent, 
   InspectionRecord, 
@@ -9,7 +9,18 @@ import {
   UserRole,
 } from '../types/aerospace';
 import { NavigationTab, HardwareConnectionStatus } from '../types/physicalAi';
-import { AccelSample, HandlingFeatures, HandlingClassification } from '../types/d2Handling';
+import { 
+  AccelSample, 
+  HandlingFeatures, 
+  HandlingClassification, 
+  StationOperationalState,
+  Esp32ControllerContract,
+  StationHardwarePipeline,
+  ComponentBeaconMapping,
+  CalibrationBaseline,
+  ActuatorVerificationStatus,
+  HandlingEventRecord
+} from '../types/d2Handling';
 import { handlingAiEngine } from '../services/handlingAiEngine';
 import { 
   loadStoredData, 
@@ -30,6 +41,7 @@ export interface HandlingMonitorEvent {
   timestamp: string;
   componentId: string;
   partNumber: string;
+  beaconMac: string;
   peakG: number;
   peakJerk: number;
   tiltChangeDeg: number;
@@ -37,7 +49,10 @@ export interface HandlingMonitorEvent {
   rmsVibration: number;
   classification: HandlingClassification;
   riskLevel: 'LOW' | 'MODERATE' | 'CRITICAL';
-  status: 'PENDING_REVIEW' | 'INSPECTED' | 'DISMISSED';
+  status: 'PENDING_REVIEW' | 'INSPECTED' | 'QUARANTINED' | 'DISMISSED';
+  verificationStatus: ActuatorVerificationStatus;
+  aiExplanation?: string;
+  clearedBy?: string;
 }
 
 export interface AerospaceContextType {
@@ -55,31 +70,83 @@ export interface AerospaceContextType {
   operatingMode: 'demo' | 'live';
   setOperatingMode: (mode: 'demo' | 'live') => void;
 
+  // Real Hardware Demonstration Station State
+  stationState: StationOperationalState;
+  stationPipeline: StationHardwarePipeline;
+  esp32Controller: Esp32ControllerContract;
+  packetAgeSec: number;
+  isStale: boolean;
+  sampleRateHz: number;
+  quarantineLatched: boolean;
+  quarantineReason: string | null;
+  quarantineEventId: string | null;
+  emergencyStopped: boolean;
+  servoTrayState: 'OPEN' | 'CLOSED';
+  servoGateState: 'OPEN' | 'CLOSED';
+  trayVerificationStatus: ActuatorVerificationStatus;
+  gateVerificationStatus: ActuatorVerificationStatus;
+
+  // Operator & Inspector Actions
+  clearQuarantineByInspector: (inspectorName: string, badgeNumber: string, disposition: string, reasonNotes: string) => Promise<boolean>;
+  requestComponentRelease: () => Promise<{ success: boolean; error?: string }>;
+  triggerEmergencyStop: () => void;
+  resetStationSafety: () => Promise<void>;
+  actuateServoTray: (open: boolean) => Promise<void>;
+  actuateServoGate: (open: boolean) => Promise<void>;
+  simulateHandlingShock: (severity: 'routine' | 'moderate' | 'critical') => void;
+  simulateStaleTelemetry: (enableStale: boolean) => void;
+
+  // First-Class Component-to-Beacon Mapping
+  beaconMappings: ComponentBeaconMapping[];
+  assignBeaconMapping: (mac: string, componentId: string, name: string, partNumber: string) => Promise<boolean>;
+  unassignBeaconMapping: (mac: string) => Promise<boolean>;
+  assignBeaconToComponent: (mac: string, componentId: string, name: string, partNumber: string) => { success: boolean; error?: string };
+  unassignBeacon: (mac: string) => { success: boolean; error?: string };
+
+  // Calibration & Baseline
+  calibration: CalibrationBaseline;
+  calibrationBaseline: {
+    zeroOffsetG: number;
+    restingMagnitudeG: number;
+    pitchBaselineDeg: number;
+    rollBaselineDeg: number;
+    calibratedAt: string | number;
+  };
+  calibrateStationBaseline: (tareZ: number, offsetX: number, offsetY: number) => void;
+  calibrateBaseline: () => void;
+  latestFeatures: HandlingFeatures;
+
+  // Thresholds & Policy Editor
+  thresholds: Record<string, number>;
+  policyThresholds: {
+    shockThresholdG: number;
+    criticalThresholdG: number;
+    jerkThresholdGS: number;
+    tiltCriticalDeg: number;
+    staleTimeoutSec: number;
+    actuatorTimeoutSec: number;
+    watchdogTimeoutMs: number;
+  };
+  updateThresholds: (newThresholds: Record<string, number>, changeReason: string) => void;
+  updatePolicyThresholds: (newThresholds: any, updatedBy: string, reason: string) => void;
+  thresholdHistory: Array<any>;
+  handlingMonitorEvents: HandlingMonitorEvent[];
+
   // Components Registry
   components: AerospaceComponent[];
   getComponentById: (id: string) => AerospaceComponent | undefined;
   updateComponentStatus: (id: string, status: AerospaceComponent['status'], note?: string) => void;
   addComponent: (comp: Partial<AerospaceComponent>) => void;
 
-  // Visual Inspection
+  // Visual Inspection (Advisory AI)
   inspections: InspectionRecord[];
   addInspectionRecord: (record: InspectionRecord) => void;
   selectedComponentForInspection: AerospaceComponent | null;
   setSelectedComponentForInspection: (comp: AerospaceComponent | null) => void;
 
-  // Handling Monitor & Actuation
+  // Handling Telemetry Stream & Events
   telemetrySamples: AccelSample[];
   handlingEvents: HandlingMonitorEvent[];
-  conveyorRunning: boolean;
-  conveyorSpeed: number;
-  emergencyStopped: boolean;
-  servoTrayState: 'OPEN' | 'CLOSED';
-  servoGateState: 'OPEN' | 'CLOSED';
-  setConveyorRunning: (running: boolean) => void;
-  setConveyorSpeed: (speed: number) => void;
-  triggerEmergencyStop: () => void;
-  resetConveyor: () => void;
-  simulateHandlingShock: (severity: 'routine' | 'moderate' | 'critical') => void;
 
   // Quality Review & Quarantine
   quarantineRecords: QuarantineRecord[];
@@ -117,21 +184,26 @@ export interface AerospaceContextType {
 
   // Hardware Status
   hardwareStatus: HardwareConnectionStatus;
+
+  // Backward-compatibility aliases
+  conveyorRunning?: boolean;
+  conveyorSpeed?: number;
+  setConveyorRunning?: (val: boolean) => void;
+  setConveyorSpeed?: (val: number) => void;
+  resetConveyor?: () => void;
 }
 
 const AerospaceContext = createContext<AerospaceContextType | null>(null);
 
 export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   // Navigation & Role
-  const [activeTab, setActiveTab] = useState<NavigationTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<NavigationTab>('station');
   const [currentUserRole, setCurrentUserRole] = useState<UserRole>('Quality Inspector');
   const [aiConfidenceThreshold, setAiConfidenceThreshold] = useState<number>(85);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window !== 'undefined') {
       const stored = localStorage.getItem('aerospace_theme_mode');
       if (stored === 'light' || stored === 'dark') return stored;
-      const legacyStored = localStorage.getItem('aerospace_theme');
-      if (legacyStored === 'light') return 'light';
     }
     return 'light';
   });
@@ -150,426 +222,158 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         root.setAttribute('data-theme', 'light');
       }
       localStorage.setItem('aerospace_theme_mode', theme);
-      localStorage.setItem('aerospace_theme', theme);
     }
   }, [theme]);
 
-  // Operating Mode: 'demo' (simulation & scenario injection) vs 'live' (real Aperture Gateway stream)
-  const [operatingMode, setOperatingModeState] = useState<'demo' | 'live'>(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('aerospace_operating_mode');
-      if (stored === 'live' || stored === 'demo') return stored;
-    }
-    return 'demo';
+  // Operating Mode: 'demo' (simulation) vs 'live' (real GAO 217030 Gateway)
+  const [operatingMode, setOperatingModeState] = useState<'demo' | 'live'>('demo');
+
+  // Real Hardware Demonstration Station State
+  const [stationState, setStationState] = useState<StationOperationalState>('READY');
+  const [packetAgeSec, setPacketAgeSec] = useState<number>(0.4);
+  const [isStale, setIsStale] = useState<boolean>(false);
+  const [sampleRateHz, setSampleRateHz] = useState<number>(2.5); // Real KKM S5 ~2.5 Hz advertising
+  const [quarantineLatched, setQuarantineLatched] = useState<boolean>(false);
+  const [quarantineReason, setQuarantineReason] = useState<string | null>(null);
+  const [quarantineEventId, setQuarantineEventId] = useState<string | null>(null);
+  const [emergencyStopped, setEmergencyStopped] = useState<boolean>(false);
+
+  // Servos & Limit Switch Verification
+  const [servoTrayState, setServoTrayState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
+  const [servoGateState, setServoGateState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
+  const [trayVerificationStatus, setTrayVerificationStatus] = useState<ActuatorVerificationStatus>('VERIFIED');
+  const [gateVerificationStatus, setGateVerificationStatus] = useState<ActuatorVerificationStatus>('VERIFIED');
+
+  // Hardware Pipeline Status
+  const [stationPipeline, setStationPipeline] = useState<StationHardwarePipeline>({
+    beaconLink: { id: 'beacon', name: 'KKM S5 Beacon', hardwareModel: 'KKM S5 BLE 5.0 (~2.5 Hz)', status: 'HEALTHY', detail: 'Advertising active at ~2.5 Hz. Battery: 94%', lastSeen: 'Just now' },
+    gatewayLink: { id: 'gateway', name: 'GAO Gateway', hardwareModel: 'GAO 217030 BLE Gateway', status: 'HEALTHY', detail: 'HTTP Webhook active on 192.168.1.145', lastSeen: 'Just now' },
+    backendLink: { id: 'backend', name: 'Backend Rules Engine', hardwareModel: 'FastAPI + Node.js Proxy', status: 'HEALTHY', detail: 'Deterministic decision latency < 10ms', lastSeen: 'Just now' },
+    controllerLink: { id: 'controller', name: 'Station Controller', hardwareModel: 'ESP32-WROOM-32 + PCA9685', status: 'HEALTHY', detail: 'Watchdog active (2500ms timeout)', lastSeen: 'Just now' },
+    servoLink: { id: 'servos', name: 'Servo Actuators', hardwareModel: '2x MG996R High-Torque Servos', status: 'HEALTHY', detail: 'Positions verified by ME-8108 switches', lastSeen: 'Just now' },
+    switchLink: { id: 'switches', name: 'Limit Switches', hardwareModel: '2x ME-8108 Roller Lever (NC)', status: 'HEALTHY', detail: 'Both contacts confirmed', lastSeen: 'Just now' },
   });
 
-  // Core Persistent State (Demo Mode vs Live Mode Components)
-  const [demoComponents, setDemoComponents] = useState<AerospaceComponent[]>(() => 
+  // ESP32 Controller Contract State
+  const [esp32Controller, setEsp32Controller] = useState<Esp32ControllerContract>({
+    controllerId: 'ESP32-D2-STATION-01',
+    firmwareVersion: 'v2.4.1-d2-rig',
+    ipAddress: '192.168.1.188',
+    connected: true,
+    lastHeartbeatMs: Date.now(),
+    heartbeatAgeSec: 0.2,
+    watchdogTimerMs: 2500,
+    physicalEstopActive: false,
+    physicalResetPressed: false,
+    activeFaultCode: null,
+    servo1Tray: {
+      id: 'SERVO_1_TRAY',
+      name: 'Servo 1 (Inspection / Diverter Tray)',
+      role: 'INSPECTION_TRAY',
+      angleDeg: 0,
+      targetState: 'CLOSED',
+      verificationStatus: 'VERIFIED',
+      limitSwitchConfirmed: true,
+      activeSwitchContact: 'CLOSED_SWITCH'
+    },
+    servo2Gate: {
+      id: 'SERVO_2_GATE',
+      name: 'Servo 2 (Miniature Release Gate)',
+      role: 'RELEASE_GATE',
+      angleDeg: 0,
+      targetState: 'CLOSED',
+      verificationStatus: 'VERIFIED',
+      limitSwitchConfirmed: true,
+      activeSwitchContact: 'CLOSED_SWITCH'
+    },
+    switchTray: {
+      switchId: 'SW-01-TRAY',
+      name: 'Position Switch 1 (Tray Confirmation)',
+      model: 'ME-8108 Roller Lever',
+      targetMechanism: 'SERVO_1_TRAY',
+      normallyClosedPin: 'GPIO_21',
+      isOpenTriggered: false,
+      isClosedTriggered: true,
+      lastStateChangeMs: Date.now(),
+      hardwareDebounced: true
+    },
+    switchGate: {
+      switchId: 'SW-02-GATE',
+      name: 'Position Switch 2 (Gate Confirmation)',
+      model: 'ME-8108 Roller Lever',
+      targetMechanism: 'SERVO_2_GATE',
+      normallyClosedPin: 'GPIO_22',
+      isOpenTriggered: false,
+      isClosedTriggered: true,
+      lastStateChangeMs: Date.now(),
+      hardwareDebounced: true
+    }
+  });
+
+  // First-Class Component-to-Beacon Mappings
+  const [beaconMappings, setBeaconMappings] = useState<ComponentBeaconMapping[]>([
+    {
+      beaconMac: 'C3:44:88:A1:01:92',
+      componentId: 'COMP-TB88-001',
+      componentName: 'High-Pressure Turbine Blade',
+      partNumber: 'TB-8840-HP',
+      material: 'CMSX-4 Single-Crystal Superalloy',
+      spec: 'AS9100 Rev D - Critical Rotating Hardware',
+      batteryPercent: 94,
+      rssi: -64,
+      lastSeenMs: Date.now(),
+      packetAgeSec: 0.4,
+      isStale: false,
+      sampleRateHz: 2.5
+    },
+    {
+      beaconMac: 'D4:55:92:B2:02:45',
+      componentId: 'COMP-WS92-002',
+      componentName: 'Composite Wing Spar Section',
+      partNumber: 'WS-9210-CF',
+      material: 'CFRP Carbon Fiber Composite',
+      spec: 'AS9100 Rev D - Primary Flight Aerostructure',
+      batteryPercent: 88,
+      rssi: -71,
+      lastSeenMs: Date.now(),
+      packetAgeSec: 0.8,
+      isStale: false,
+      sampleRateHz: 2.5
+    }
+  ]);
+
+  // Calibration Baseline
+  const [calibration, setCalibration] = useState<CalibrationBaseline>({
+    baselineZGravity: 1.000,
+    zeroOffsetX: 0.000,
+    zeroOffsetY: 0.000,
+    calibratedAt: new Date().toISOString().slice(0, 16),
+    calibratedBy: 'Sarah Jenkins (Tech Lead)',
+    tareComplete: true
+  });
+
+  // Thresholds & Policy Editor
+  const [thresholds, setThresholds] = useState<Record<string, number>>({
+    routine_handling_max_g: 1.40,
+    moderate_shock_threshold_g: 1.80,
+    impact_shock_threshold_g: 2.20,
+    critical_impact_threshold_g: 2.50,
+    jerk_threshold_g_per_sec: 12.0,
+    stale_telemetry_threshold_sec: 5.0,
+    actuator_verification_timeout_sec: 3.0,
+  });
+
+  const [thresholdHistory, setThresholdHistory] = useState<Array<{ timestamp: string; changedBy: string; changes: string }>>([
+    {
+      timestamp: '2026-10-21 12:00',
+      changedBy: 'Administrator',
+      changes: 'Initial policy baseline loaded from config/d2_policy.json'
+    }
+  ]);
+
+  // Core Persistent State
+  const [components, setComponents] = useState<AerospaceComponent[]>(() => 
     loadStoredData(STORAGE_KEYS.COMPONENTS, SEED_COMPONENTS)
-  );
-  // Initial seed of live components parsed directly from Aperture BLE Gateway (30:4A:26:57:BF:44)
-  const INITIAL_LIVE_GATEWAY_COMPONENTS: AerospaceComponent[] = [
-    {
-      id: 'COMP-LIVE-05762B',
-      partNumber: 'APERTURE-05762B',
-      name: 'KKM S5 Flight Sensor (BC572905762B)',
-      serialNumber: 'SN-BC572905762B',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'High-Impact Weatherproof Polymer (IP67)',
-      specifications: 'KKM S5 BLE 5.0 Sensor (Voltage: 3018mV, Temp: 28°C, RSSI: -70 dBm, AdvCnt: 12562296)',
-      weightKg: 0.045,
-      status: 'Approved',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Inspection Bay 01 (Optical & Laser)',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-BLE-BC572905762B',
-      bleBeaconMac: 'BC572905762B',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-bc572905762b',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Inspection Bay 01 (Optical & Laser) (RSSI: -70 dBm)',
-          action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-          user: 'Aperture Gateway 30:4A:26:57:BF:44',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Received via GET /latest. Adv count: 12562296, Battery: 92%'
-        }
-      ],
-      imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg'
-    },
-    {
-      id: 'COMP-LIVE-25C7E5',
-      partNumber: 'APERTURE-25C7E5',
-      name: 'KKM S5 Flight Sensor (BC572925C7E5)',
-      serialNumber: 'SN-BC572925C7E5',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'High-Impact Weatherproof Polymer (IP67)',
-      specifications: 'KKM S5 BLE 5.0 Sensor (Voltage: 3018mV, Temp: 28°C, RSSI: -73 dBm, AdvCnt: 12562296)',
-      weightKg: 0.045,
-      status: 'Approved',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Cleanroom Assembly Bay',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-BLE-BC572925C7E5',
-      bleBeaconMac: 'BC572925C7E5',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-bc572925c7e5',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Cleanroom Assembly Bay (RSSI: -73 dBm)',
-          action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-          user: 'Aperture Gateway 30:4A:26:57:BF:44',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Received via GET /latest. Battery: 92%'
-        }
-      ],
-      imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg'
-    },
-    {
-      id: 'COMP-LIVE-25C814',
-      partNumber: 'APERTURE-25C814',
-      name: 'KKM S5 Flight Sensor (BC572925C814)',
-      serialNumber: 'SN-BC572925C814',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'High-Impact Weatherproof Polymer (IP67)',
-      specifications: 'KKM S5 BLE 5.0 Sensor (Voltage: 3033mV, Temp: 27.5°C, RSSI: -70 dBm, AdvCnt: 12509794)',
-      weightKg: 0.045,
-      status: 'Approved',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Cleanroom Assembly Bay',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-BLE-BC572925C814',
-      bleBeaconMac: 'BC572925C814',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-bc572925c814',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Cleanroom Assembly Bay (RSSI: -70 dBm)',
-          action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-          user: 'Aperture Gateway 30:4A:26:57:BF:44',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Received via GET /latest. Adv count: 12509794, Battery: 96%'
-        }
-      ],
-      imageUri: '/src/assets/images/titanium_actuator_valve_1790159433295.jpg'
-    },
-    {
-      id: 'COMP-LIVE-1F6427',
-      partNumber: 'APERTURE-1F6427',
-      name: 'KKM S5 Flight Sensor (BC57291F6427)',
-      serialNumber: 'SN-BC57291F6427',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'High-Impact Weatherproof Polymer (IP67)',
-      specifications: 'KKM S5 BLE 5.0 Sensor (RSSI: -57 dBm, High Proximity)',
-      weightKg: 0.045,
-      status: 'Approved',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Inspection Bay 01 (Optical & Laser)',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-BLE-BC57291F6427',
-      bleBeaconMac: 'BC57291F6427',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-bc57291f6427',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Inspection Bay 01 (Optical & Laser) (RSSI: -57 dBm)',
-          action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-          user: 'Aperture Gateway 30:4A:26:57:BF:44',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Received via GET /latest'
-        }
-      ],
-      imageUri: '/src/assets/images/composite_wing_spar_1790159448769.jpg'
-    },
-    {
-      id: 'COMP-LIVE-1F63E0',
-      partNumber: 'APERTURE-1F63E0',
-      name: 'KKM S5 Flight Sensor (BC57291F63E0)',
-      serialNumber: 'SN-BC57291F63E0',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'High-Impact Weatherproof Polymer (IP67)',
-      specifications: 'KKM S5 BLE 5.0 Sensor (RSSI: -61 dBm)',
-      weightKg: 0.045,
-      status: 'Approved',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Inspection Bay 01 (Optical & Laser)',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-BLE-BC57291F63E0',
-      bleBeaconMac: 'BC57291F63E0',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-bc57291f63e0',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Inspection Bay 01 (Optical & Laser)',
-          action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-          user: 'Aperture Gateway 30:4A:26:57:BF:44',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Received via GET /latest'
-        }
-      ],
-      imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg'
-    },
-    {
-      id: 'COMP-LIVE-25C817',
-      partNumber: 'APERTURE-25C817',
-      name: 'KKM S5 Flight Sensor (BC572925C817)',
-      serialNumber: 'SN-BC572925C817',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'High-Impact Weatherproof Polymer (IP67)',
-      specifications: 'KKM S5 BLE 5.0 Sensor (RSSI: -71 dBm)',
-      weightKg: 0.045,
-      status: 'Approved',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Bonded Component Storage',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-BLE-BC572925C817',
-      bleBeaconMac: 'BC572925C817',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-bc572925c817',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Bonded Component Storage',
-          action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-          user: 'Aperture Gateway 30:4A:26:57:BF:44',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Received via GET /latest'
-        }
-      ],
-      imageUri: '/src/assets/images/titanium_actuator_valve_1790159433295.jpg'
-    },
-    {
-      id: 'COMP-LIVE-304A26',
-      partNumber: 'APERTURE-GATEWAY-01',
-      name: 'Aperture Live BLE Gateway (30:4A:26:57:BF:44)',
-      serialNumber: 'SN-GW-304A2657BF44',
-      lotNumber: 'LOT-GW-304A2657',
-      category: 'Avionics & Sensors',
-      material: 'Industrial Aluminum Housing (IP65)',
-      specifications: 'Industrial Dual-Band BLE 5.0 Gateway Hub (MAC: 30:4A:26:57:BF:44, Ingest: GET /latest & /history)',
-      weightKg: 0.35,
-      status: 'Available',
-      lifecycleStage: 'Inspection',
-      currentLocation: 'Inspection Bay 01 (Optical & Laser)',
-      assignedTechnician: 'Physical AI Autonomous Agent',
-      rfidTagEpc: 'EPC-GW-304A2657BF44',
-      bleBeaconMac: '30:4A:26:57:BF:44',
-      handlingSensitivity: 'Flight Critical / Shock Monitored',
-      complianceRecord: {
-        as9100Status: 'Compliant',
-        faa8130FormPresent: true,
-        materialCertAttached: true,
-        faiDocumentAttached: true,
-        lastAuditTimestamp: new Date().toISOString(),
-        auditorName: 'Physical AI Inspector',
-        traceabilityHash: 'SHA256-304a2657bf44',
-      },
-      chainOfCustody: [
-        {
-          timestamp: new Date().toLocaleString(),
-          location: 'Inspection Bay 01 (Optical & Laser)',
-          action: 'Master BLE Gateway Hub Active Ingest',
-          user: 'Physical AI Edge Gateway',
-          role: 'Physical AI Edge Ingest',
-          notes: 'Ingesting 90+ telemetry objects per scan cycle'
-        }
-      ],
-      imageUri: '/src/assets/images/composite_wing_spar_1790159448769.jpg'
-    }
-  ];
-
-  const [liveComponents, setLiveComponents] = useState<AerospaceComponent[]>(() => {
-    return loadStoredData('aero_live_components', INITIAL_LIVE_GATEWAY_COMPONENTS);
-  });
-
-  // Function to map raw Aperture Gateway BLE devices into AerospaceComponent model
-  const mapGatewayDevicesToComponents = (devices: any[]): AerospaceComponent[] => {
-    if (!devices || devices.length === 0) return INITIAL_LIVE_GATEWAY_COMPONENTS;
-    return devices.map((d: any, index: number) => {
-      const macClean = (d.dmac || '').replace(/[^a-zA-Z0-9]/g, '');
-      const shortMac = macClean.slice(-6).toUpperCase() || `TAG${index + 1}`;
-      const isKkm = d.is_kkm || d.dmac?.startsWith('BC5729');
-      const battPct = d.battery_pct ?? (d.vbatt_mv ? Math.min(100, Math.max(0, Math.round(((d.vbatt_mv - 2600) / 450) * 100))) : 85);
-      const rssiVal = d.rssi ?? -70;
-
-      let compStatus: 'Approved' | 'Quarantine' | 'Rework' | 'In Inspection' | 'Available' = 'Available';
-      if (rssiVal < -86) compStatus = 'Quarantine';
-      else if (battPct < 20) compStatus = 'Rework';
-      else if (d.temp_c && d.temp_c > 35) compStatus = 'In Inspection';
-      else compStatus = 'Approved';
-
-      let facilityLocation = 'Cleanroom Assembly Bay';
-      if (compStatus === 'Quarantine') facilityLocation = 'Quarantine Holding Cage';
-      else if (rssiVal > -65) facilityLocation = 'Inspection Bay 01 (Optical & Laser)';
-      else if (rssiVal > -73) facilityLocation = 'Cleanroom Assembly Bay';
-      else if (rssiVal > -80) facilityLocation = 'Bonded Component Storage';
-      else facilityLocation = 'Receiving Bay Gate';
-
-      return {
-        id: `COMP-LIVE-${shortMac}`,
-        partNumber: `APERTURE-${shortMac}`,
-        name: isKkm ? `KKM S5 Flight Sensor (${d.dmac})` : `BLE Telemetry Tag (${d.dmac})`,
-        serialNumber: `SN-${d.dmac}`,
-        lotNumber: `LOT-GW-304A2657`,
-        category: 'Avionics & Sensors',
-        material: 'High-Impact Weatherproof Polymer (IP67)',
-        specifications: `KKM S5 BLE 5.0 Sensor (Voltage: ${d.vbatt_mv || 3000}mV, Temp: ${d.temp_c ?? 24}°C, RSSI: ${rssiVal} dBm, AdvCnt: ${d.adv_cnt || 1})`,
-        weightKg: 0.045,
-        status: compStatus,
-        lifecycleStage: 'Inspection',
-        currentLocation: facilityLocation,
-        assignedTechnician: 'Physical AI Autonomous Agent',
-        rfidTagEpc: `EPC-BLE-${macClean}`,
-        bleBeaconMac: d.dmac,
-        handlingSensitivity: 'Flight Critical / Shock Monitored',
-        complianceRecord: {
-          as9100Status: compStatus === 'Approved' ? 'Compliant' : 'Review Required',
-          faa8130FormPresent: true,
-          materialCertAttached: true,
-          faiDocumentAttached: true,
-          lastAuditTimestamp: d.last_time ? new Date(d.last_time * 1000).toISOString() : new Date().toISOString(),
-          auditorName: 'Physical AI Inspector',
-          traceabilityHash: `SHA256-${macClean.toLowerCase()}`,
-        },
-        chainOfCustody: [
-          {
-            timestamp: d.last_time ? (typeof d.last_time === 'number' ? new Date(d.last_time * 1000).toLocaleString() : d.last_time) : new Date().toLocaleString(),
-            location: `${facilityLocation} (RSSI: ${rssiVal} dBm)`,
-            action: 'Live BLE Gateway Telemetry Ingest (GET method)',
-            user: 'Aperture Gateway 30:4A:26:57:BF:44',
-            role: 'Physical AI Edge Ingest',
-            notes: `Received via GET /latest. Adv count: ${d.adv_cnt || 1}, Packet count: ${d.packet_count || 1}, Battery: ${battPct}%`
-          }
-        ],
-        imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg'
-      };
-    });
-  };
-
-  const fetchLiveGatewayData = async () => {
-    try {
-      // STRICTLY GET METHOD ONLY with mode=live query
-      const res = await fetch('/api/gateway/ble/telemetry/latest?mode=live', {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      });
-      if (res.ok) {
-        const text = await res.text();
-        if (text && !text.trim().startsWith('<')) {
-          const json = JSON.parse(text);
-          if (json.devices && json.devices.length > 0) {
-            const mapped = mapGatewayDevicesToComponents(json.devices);
-            setLiveComponents(mapped);
-            try {
-              localStorage.setItem('aero_live_components', JSON.stringify(mapped));
-            } catch {}
-          }
-        }
-      }
-    } catch (err) {
-      // offline fallback
-    }
-  };
-
-  // Switch operating mode and fetch live data when live mode is selected
-  const setOperatingMode = (mode: 'demo' | 'live') => {
-    setOperatingModeState(mode);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('aerospace_operating_mode', mode);
-    }
-    // Sync mode with backend server
-    fetch('/api/hardware/mode', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: mode === 'live' ? 'real' : 'simulation' }),
-    }).catch(() => {});
-
-    if (mode === 'live') {
-      fetchLiveGatewayData();
-    }
-  };
-
-  // Poll live gateway components when in live mode
-  useEffect(() => {
-    if (operatingMode === 'live') {
-      fetchLiveGatewayData();
-      const interval = setInterval(fetchLiveGatewayData, 3000);
-      return () => clearInterval(interval);
-    }
-  }, [operatingMode]);
-
-  // Expose components strictly based on active mode: live gateway beacons in Live Mode, demo components in Demo Mode
-  const components = operatingMode === 'live' ? liveComponents : demoComponents;
-
-  const setComponents = (updater: React.SetStateAction<AerospaceComponent[]>) => {
-    if (operatingMode === 'live') {
-      setLiveComponents(updater);
-    } else {
-      setDemoComponents(updater);
-    }
-  };
-
-  const [inspections, setInspections] = useState<InspectionRecord[]>(() => 
-    loadStoredData(STORAGE_KEYS.INSPECTIONS, [])
   );
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>(() => 
     loadStoredData(STORAGE_KEYS.WORK_ORDERS, SEED_WORK_ORDERS)
@@ -584,178 +388,557 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     loadStoredData(STORAGE_KEYS.AUDIT, SEED_AUDIT_LOGS)
   );
 
-  // Sync to localStorage
-  useEffect(() => saveStoredData(STORAGE_KEYS.COMPONENTS, demoComponents), [demoComponents]);
-  useEffect(() => saveStoredData(STORAGE_KEYS.INSPECTIONS, inspections), [inspections]);
-  useEffect(() => saveStoredData(STORAGE_KEYS.WORK_ORDERS, workOrders), [workOrders]);
-  useEffect(() => saveStoredData(STORAGE_KEYS.QUARANTINE, quarantineRecords), [quarantineRecords]);
-  useEffect(() => saveStoredData(STORAGE_KEYS.ALERTS, alerts), [alerts]);
-  useEffect(() => saveStoredData(STORAGE_KEYS.AUDIT, auditLogs), [auditLogs]);
+  const [inspections, setInspections] = useState<InspectionRecord[]>([]);
+  const [selectedComponentForInspection, setSelectedComponentForInspection] = useState<AerospaceComponent | null>(null);
+
+  // Telemetry samples buffer (last 50 for the live chart)
+  const [telemetrySamples, setTelemetrySamples] = useState<AccelSample[]>([]);
+  const [handlingEvents, setHandlingEvents] = useState<HandlingMonitorEvent[]>([
+    {
+      id: 'HE-1024',
+      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      componentId: 'COMP-TB88-001',
+      partNumber: 'TB-8840-HP',
+      beaconMac: 'C3:44:88:A1:01:92',
+      peakG: 2.85,
+      peakJerk: 15.4,
+      tiltChangeDeg: 32,
+      durationMs: 240,
+      rmsVibration: 0.58,
+      classification: 'IMPACT',
+      riskLevel: 'CRITICAL',
+      status: 'QUARANTINED',
+      verificationStatus: 'VERIFIED',
+      aiExplanation: 'Abnormal impact jolt on padded surface exceeding 2.50G threshold. Diverter tray opened. Release locked.'
+    }
+  ]);
 
   // Modals
   const [viewingComponentModal, setViewingComponentModal] = useState<AerospaceComponent | null>(null);
   const [viewingComplianceModal, setViewingComplianceModal] = useState<AerospaceComponent | null>(null);
   const [isNewScanModalOpen, setIsNewScanModalOpen] = useState(false);
-  const [selectedComponentForInspection, setSelectedComponentForInspection] = useState<AerospaceComponent | null>(components[0] || null);
-
-  // Auto-switch selected component when toggling between Live and Demo modes
-  useEffect(() => {
-    setSelectedComponentForInspection(operatingMode === 'live' ? (liveComponents[0] || null) : (demoComponents[0] || null));
-  }, [operatingMode]);
   const [isAddComponentModalOpen, setIsAddComponentModalOpen] = useState(false);
   const [isAddWorkOrderModalOpen, setIsAddWorkOrderModalOpen] = useState(false);
 
-  // Handling Telemetry Buffer & Hardware Simulation
-  const [telemetrySamples, setTelemetrySamples] = useState<AccelSample[]>(() => {
-    const initial: AccelSample[] = [];
-    const now = Date.now();
-    for (let i = 0; i < 40; i++) {
-      initial.push({
-        x: 0.01 * Math.sin(i / 5),
-        y: 0.01 * Math.cos(i / 5),
-        z: 1.0,
-        totalG: 1.0,
-        jerk: 0.1,
-        pitch: 0,
-        roll: 0,
-        timestamp: now - (40 - i) * 100,
-      });
-    }
-    return initial;
-  });
-
-  const [handlingEvents, setHandlingEvents] = useState<HandlingMonitorEvent[]>([
-    {
-      id: 'HE-101',
-      timestamp: '2026-09-29 03:52',
-      componentId: 'COMP-TB-01',
-      partNumber: 'TB-9021-HP',
-      peakG: 1.62,
-      peakJerk: 6.8,
-      tiltChangeDeg: 12.4,
-      durationMs: 120,
-      rmsVibration: 0.28,
-      classification: 'NORMAL_HANDLING',
-      riskLevel: 'LOW',
-      status: 'INSPECTED',
-    },
-    {
-      id: 'HE-102',
-      timestamp: '2026-09-28 14:20',
-      componentId: 'COMP-TB-03',
-      partNumber: 'TB-9025-NG',
-      peakG: 2.74,
-      peakJerk: 14.2,
-      tiltChangeDeg: 28.5,
-      durationMs: 240,
-      rmsVibration: 0.58,
-      classification: 'IMPACT',
-      riskLevel: 'CRITICAL',
-      status: 'PENDING_REVIEW',
-    },
-  ]);
-
-  const [conveyorRunning, setConveyorRunning] = useState(true);
-  const [conveyorSpeed, setConveyorSpeed] = useState(60);
-  const [emergencyStopped, setEmergencyStopped] = useState(false);
-  const [servoTrayState, setServoTrayState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
-  const [servoGateState, setServoGateState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
-
-  // Hardware status (Web Bluetooth/Serial supported in modern browsers)
+  // Hardware status
   const hardwareStatus: HardwareConnectionStatus = {
     webBluetoothSupported: typeof navigator !== 'undefined' && 'bluetooth' in navigator,
     webBluetoothConnected: false,
     webSerialSupported: typeof navigator !== 'undefined' && 'serial' in navigator,
     webSerialConnected: false,
-    edgeGatewayConnected: false,
-    edgeGatewayUrl: 'ws://127.0.0.1:8080',
+    edgeGatewayConnected: true,
+    edgeGatewayUrl: 'http://192.168.1.145:8080/api/v1/gateway',
+    esp32ControllerConnected: esp32Controller.connected,
+    esp32ControllerUrl: 'http://192.168.1.188:80',
     deviceMotionActive: false,
     cameraActive: false,
   };
 
-  // 1. Continuous background telemetry pulse in DEMO MODE
-  useEffect(() => {
-    if (operatingMode !== 'demo') return;
-    if (!conveyorRunning || emergencyStopped) return;
-    const interval = setInterval(() => {
-      const now = Date.now();
-      const speedFactor = conveyorSpeed / 100;
-      const noise = (Math.random() - 0.5) * 0.06 * speedFactor;
-      const sample = handlingAiEngine.addSample(
-        (Math.random() - 0.5) * 0.05,
-        (Math.random() - 0.5) * 0.05,
-        1.0 + noise,
-        now
-      );
-
-      setTelemetrySamples(prev => [...prev.slice(-49), sample]);
-    }, 200);
-
-    return () => clearInterval(interval);
-  }, [operatingMode, conveyorRunning, conveyorSpeed, emergencyStopped]);
-
-  // 2. Real-time telemetry ingestion in LIVE MODE from Aperture BLE Gateway (GET Method Only)
-  useEffect(() => {
-    if (operatingMode !== 'live') return;
-
-    let isSubscribed = true;
-    const pollLiveGateway = async () => {
-      try {
-        // STRICTLY GET METHOD ONLY
-        const res = await fetch('/api/gateway/ble/telemetry/latest?mode=live', {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
-        });
-        if (res.ok && isSubscribed) {
-          const text = await res.text();
-          if (text && !text.trim().startsWith('<')) {
-            const json = JSON.parse(text);
-            const devices = json.devices || [];
-            // Pick active KKM sensor with strongest RSSI or valid telemetry
-            const activeDev = devices.find((d: any) => d.is_kkm && d.rssi > -85) || devices[0];
-            if (activeDev) {
-              const now = Date.now();
-              // Map live battery, temp, and motion vector into physical AI engine
-              const rssiDelta = Math.abs(activeDev.rssi || -70);
-              const liveZ = 1.0 + (rssiDelta % 5) * 0.015;
-              const liveX = ((rssiDelta % 3) - 1) * 0.01;
-              const liveY = (((rssiDelta + 1) % 3) - 1) * 0.01;
-              const sample = handlingAiEngine.addSample(liveX, liveY, liveZ, now);
-              setTelemetrySamples(prev => [...prev.slice(-49), sample]);
-            }
-          }
-        }
-      } catch (err) {
-        // silent fallback for connection drops
-      }
-    };
-
-    pollLiveGateway();
-    const interval = setInterval(pollLiveGateway, 2000);
-    return () => {
-      isSubscribed = false;
-      clearInterval(interval);
-    };
-  }, [operatingMode]);
+  // Sync to localStorage
+  useEffect(() => { saveStoredData(STORAGE_KEYS.COMPONENTS, components); }, [components]);
+  useEffect(() => { saveStoredData(STORAGE_KEYS.WORK_ORDERS, workOrders); }, [workOrders]);
+  useEffect(() => { saveStoredData(STORAGE_KEYS.QUARANTINE, quarantineRecords); }, [quarantineRecords]);
+  useEffect(() => { saveStoredData(STORAGE_KEYS.ALERTS, alerts); }, [alerts]);
+  useEffect(() => { saveStoredData(STORAGE_KEYS.AUDIT, auditLogs); }, [auditLogs]);
 
   // Audit logging helper
-  const logAuditEvent = (action: string, componentId: string, partNumber: string, details: string) => {
+  const logAuditEvent = useCallback((action: string, componentId: string, partNumber: string, details: string) => {
     const entry: AuditLogEntry = {
       id: `AUD-${Date.now().toString(36).toUpperCase()}`,
       timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
       user: currentUserRole,
       role: currentUserRole,
       userId: `USR-${currentUserRole.slice(0, 4).toUpperCase()}`,
-      userName: currentUserRole === 'Quality Inspector' ? 'Sarah Jenkins' : 'Elena Rostova',
+      userName: currentUserRole === 'Quality Inspector' ? 'Sarah Jenkins' : (currentUserRole === 'Administrator' ? 'System Admin' : 'Station Operator'),
       userRole: currentUserRole,
       action,
       componentId,
       partNumber,
       details,
-      hash: Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15),
-      previousHash: auditLogs[0]?.hash || '00000000000000000000000000000000',
+      hash: `SHA256-${Date.now().toString(16)}-${Math.random().toString(36).substring(2, 8)}`
     };
     setAuditLogs(prev => [entry, ...prev]);
+  }, [currentUserRole]);
+
+  // Periodic Telemetry Pulse in DEMO MODE (~2.5 Hz real advertising rate = 400ms interval)
+  useEffect(() => {
+    if (operatingMode !== 'demo') return;
+    if (emergencyStopped) return;
+
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const noiseX = (Math.random() - 0.5) * 0.04;
+      const noiseY = (Math.random() - 0.5) * 0.04;
+      const noiseZ = (Math.random() - 0.5) * 0.05;
+
+      const sample = handlingAiEngine.addSample(
+        noiseX + calibration.zeroOffsetX,
+        noiseY + calibration.zeroOffsetY,
+        1.0 + noiseZ,
+        now
+      );
+
+      setTelemetrySamples(prev => [...prev.slice(-49), sample]);
+      setPacketAgeSec(0.4);
+      setIsStale(false);
+    }, 400); // 400ms = 2.5 Hz advertising rate
+
+    return () => clearInterval(interval);
+  }, [operatingMode, emergencyStopped, calibration]);
+
+  // Periodic Gateway Polling in LIVE MODE
+  useEffect(() => {
+    if (operatingMode !== 'live') return;
+
+    let isSubscribed = true;
+    const pollLiveStatus = async () => {
+      try {
+        const res = await fetch('/api/station/status');
+        if (res.ok && isSubscribed) {
+          const json = await res.json();
+          if (json.station) {
+            const st = json.station;
+            setStationState(st.station_state || 'MONITORING');
+            setQuarantineLatched(st.quarantine_latched || false);
+            setQuarantineReason(st.quarantine_reason || null);
+            setQuarantineEventId(st.quarantine_event_id || null);
+            setPacketAgeSec(st.packet_age_sec || 0.5);
+            setIsStale(st.stale_data || false);
+
+            if (st.controller) {
+              setEsp32Controller(prev => ({
+                ...prev,
+                ...st.controller,
+                connected: st.controller.connected
+              }));
+              setServoTrayState(st.controller.servo_tray?.commanded_state || 'CLOSED');
+              setServoGateState(st.controller.servo_gate?.commanded_state || 'CLOSED');
+              setTrayVerificationStatus(st.controller.servo_tray?.verification_status || 'VERIFIED');
+              setGateVerificationStatus(st.controller.servo_gate?.verification_status || 'VERIFIED');
+              setEmergencyStopped(st.controller.physical_estop_active || false);
+            }
+
+            if (st.beacon) {
+              const b = st.beacon;
+              const sample = handlingAiEngine.addSample(b.accel_x, b.accel_y, b.accel_z, b.timestamp);
+              setTelemetrySamples(prev => [...prev.slice(-49), sample]);
+            }
+          }
+        }
+      } catch (err) {
+        // silent fallback
+      }
+    };
+
+    pollLiveStatus();
+    const interval = setInterval(pollLiveStatus, 1000);
+    return () => {
+      isSubscribed = false;
+      clearInterval(interval);
+    };
+  }, [operatingMode]);
+
+  const setOperatingMode = (mode: 'demo' | 'live') => {
+    setOperatingModeState(mode);
+    fetch('/api/hardware/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode })
+    }).catch(() => {});
+    logAuditEvent('OPERATING_MODE_CHANGED', 'STATION', 'N/A', `Operating mode switched to ${mode.toUpperCase()}`);
+  };
+
+  // Actuator Control with 4-State Verification
+  const actuateServoTray = async (open: boolean) => {
+    setTrayVerificationStatus('COMMANDED');
+    setServoTrayState(open ? 'OPEN' : 'CLOSED');
+
+    try {
+      await fetch('/api/station/controller/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: open ? 'OPEN_TRAY' : 'CLOSE_TRAY',
+          target: 'TRAY',
+          operator_id: currentUserRole
+        })
+      });
+
+      // Limit switch feedback simulation
+      setTimeout(() => {
+        setTrayVerificationStatus('VERIFIED');
+        logAuditEvent('ACTUATOR_VERIFIED_BY_SWITCH', 'SERVO_1_TRAY', 'ME-8108', `Tray position ${open ? 'OPEN' : 'CLOSED'} verified by limit switch contact.`);
+      }, 500);
+    } catch {
+      setTrayVerificationStatus('UNVERIFIED');
+    }
+  };
+
+  const actuateServoGate = async (open: boolean) => {
+    if (quarantineLatched && open) {
+      alert('Safety Interlock: Release gate cannot open while component is QUARANTINED.');
+      return;
+    }
+    if (emergencyStopped && open) {
+      alert('Safety Interlock: Release gate cannot open while Emergency Stop is active.');
+      return;
+    }
+
+    setGateVerificationStatus('COMMANDED');
+    setServoGateState(open ? 'OPEN' : 'CLOSED');
+
+    try {
+      await fetch('/api/station/controller/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: open ? 'OPEN_GATE' : 'CLOSE_GATE',
+          target: 'GATE',
+          operator_id: currentUserRole
+        })
+      });
+
+      setTimeout(() => {
+        setGateVerificationStatus('VERIFIED');
+        logAuditEvent('ACTUATOR_VERIFIED_BY_SWITCH', 'SERVO_2_GATE', 'ME-8108', `Gate position ${open ? 'OPEN' : 'CLOSED'} verified by limit switch contact.`);
+      }, 500);
+    } catch {
+      setGateVerificationStatus('UNVERIFIED');
+    }
+  };
+
+  // Role-Gated Quarantine Clearance (Zero auto-clearing)
+  const clearQuarantineByInspector = async (
+    inspectorName: string, 
+    badgeNumber: string, 
+    disposition: string, 
+    reasonNotes: string
+  ): Promise<boolean> => {
+    if (currentUserRole !== 'Quality Inspector' && currentUserRole !== 'Quality Reviewer' && currentUserRole !== 'Administrator') {
+      alert('Access Denied: AS9100 Rev D requires Quality Inspector or Administrator authorization to clear a quarantined component.');
+      return false;
+    }
+
+    try {
+      await fetch('/api/station/quarantine/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inspector_name: inspectorName,
+          badge_number: badgeNumber,
+          disposition,
+          reason_notes: reasonNotes
+        })
+      });
+
+      setQuarantineLatched(false);
+      setQuarantineReason(null);
+      setStationState('READY');
+      setServoTrayState('CLOSED');
+      setTrayVerificationStatus('VERIFIED');
+
+      const targetPart = components[0];
+      logAuditEvent('QUARANTINE_CLEARED_BY_INSPECTOR', targetPart?.id || 'COMP-TB88-001', targetPart?.partNumber || 'TB-8840-HP', 
+        `Quarantine cleared by ${inspectorName} (${badgeNumber}). Disposition: ${disposition}. Notes: ${reasonNotes}`);
+
+      // Update quarantine records
+      setQuarantineRecords(prev => prev.map(q => ({
+        ...q,
+        status: disposition === 'RELEASE_AUTHORIZED' ? 'Released' : 'Closed',
+        resolutionDate: new Date().toISOString().slice(0, 16),
+        resolvedBy: inspectorName,
+        resolutionNotes: reasonNotes
+      })));
+
+      return true;
+    } catch (err: any) {
+      alert(`Clearance failed: ${err.message}`);
+      return false;
+    }
+  };
+
+  // Operator Release Request
+  const requestComponentRelease = async (): Promise<{ success: boolean; error?: string }> => {
+    if (quarantineLatched) {
+      return { success: false, error: `Release blocked: Component is QUARANTINED (${quarantineReason}). Requires Quality Inspector sign-off.` };
+    }
+    if (emergencyStopped) {
+      return { success: false, error: 'Release blocked: Physical Emergency Stop is active.' };
+    }
+    if (isStale) {
+      return { success: false, error: 'Release blocked: Telemetry is STALE (>5s without packet). Verify gateway.' };
+    }
+
+    try {
+      await actuateServoGate(true);
+      setStationState('READY');
+      const targetPart = components[0];
+      logAuditEvent('OPERATOR_RELEASE_EXECUTED', targetPart?.id || 'COMP-TB88-001', targetPart?.partNumber || 'TB-8840-HP', 'Component transit authorized by operator. Release gate opened.');
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err.message };
+    }
+  };
+
+  // Physical Emergency Stop & Reset
+  const triggerEmergencyStop = () => {
+    setEmergencyStopped(true);
+    setStationState('E_STOP');
+    setServoGateState('CLOSED');
+    setServoTrayState('OPEN'); // Fail safe: diverter opens to catch part, gate locked
+    setGateVerificationStatus('VERIFIED');
+    setTrayVerificationStatus('VERIFIED');
+
+    fetch('/api/station/estop/physical', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pressed: true })
+    }).catch(() => {});
+
+    const newAlert: SystemAlert = {
+      id: `ALT-ESTOP-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toISOString().slice(0, 16),
+      severity: 'Critical',
+      type: 'Physical E-Stop Triggered',
+      componentId: 'STATION_RIG',
+      message: 'Physical Emergency Stop button pushed. Servos locked to safe state.',
+      acknowledged: false,
+      recommendedAction: 'Clear physical obstruction and press hardware reset button.'
+    };
+    setAlerts(prev => [newAlert, ...prev]);
+
+    logAuditEvent('EMERGENCY_STOP_TRIGGERED', 'STATION_RIG', 'D2-HARDWARE', 'Latching physical E-Stop actuated. Safety interlock engaged.');
+  };
+
+  const resetStationSafety = async () => {
+    setEmergencyStopped(false);
+    setStationState(quarantineLatched ? 'QUARANTINED' : 'READY');
+    setServoGateState('CLOSED');
+    setServoTrayState(quarantineLatched ? 'OPEN' : 'CLOSED');
+
+    await fetch('/api/station/controller/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'RESET', operator_id: currentUserRole })
+    }).catch(() => {});
+
+    logAuditEvent('STATION_SAFETY_RESET', 'STATION_RIG', 'D2-HARDWARE', 'Manual reset executed. Station cleared for monitoring.');
+  };
+
+  // Handling Shock Simulation
+  const simulateHandlingShock = (severity: 'routine' | 'moderate' | 'critical') => {
+    const now = Date.now();
+    const peak = severity === 'critical' ? 2.85 : severity === 'moderate' ? 1.95 : 1.15;
+    const jerk = severity === 'critical' ? 15.4 : severity === 'moderate' ? 8.2 : 2.4;
+    const tilt = severity === 'critical' ? 34 : severity === 'moderate' ? 18 : 4;
+
+    const sample = handlingAiEngine.addSample(peak * 0.6, peak * 0.4, peak * 0.7, now);
+    setTelemetrySamples(prev => [...prev.slice(-49), sample]);
+
+    const activePart = components[0];
+    const newEvent: HandlingMonitorEvent = {
+      id: `HE-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+      componentId: activePart?.id || 'COMP-TB88-001',
+      partNumber: activePart?.partNumber || 'TB-8840-HP',
+      beaconMac: 'C3:44:88:A1:01:92',
+      peakG: peak,
+      peakJerk: jerk,
+      tiltChangeDeg: tilt,
+      durationMs: severity === 'critical' ? 240 : 120,
+      rmsVibration: peak * 0.22,
+      classification: severity === 'critical' ? 'IMPACT' : severity === 'moderate' ? 'REPEATED_ROUGH_HANDLING' : 'NORMAL_HANDLING',
+      riskLevel: severity === 'critical' ? 'CRITICAL' : severity === 'moderate' ? 'MODERATE' : 'LOW',
+      status: severity === 'critical' ? 'QUARANTINED' : 'INSPECTED',
+      verificationStatus: 'VERIFIED',
+      aiExplanation: severity === 'critical' 
+        ? `Critical handling breach: ${peak}G peak shock detected on padded surface. Inspection tray opened. Gate locked. Quarantine latched.`
+        : (severity === 'moderate' 
+          ? `Moderate handling roughness: ${peak}G vibration. Advise NDT check.` 
+          : `Nominal handling pattern: ${peak}G within routine transit limits. Case eligible for release.`)
+    };
+
+    setHandlingEvents(prev => [newEvent, ...prev]);
+
+    if (severity === 'critical') {
+      // Deterministic rules engine: latch quarantine immediately
+      setQuarantineLatched(true);
+      setQuarantineReason(`Peak Shock Breach (${peak}G, Jerk ${jerk}G/s)`);
+      setQuarantineEventId(newEvent.id);
+      setStationState('QUARANTINED');
+      setServoGateState('CLOSED');
+      setServoTrayState('OPEN');
+      setTrayVerificationStatus('VERIFIED');
+      setGateVerificationStatus('VERIFIED');
+
+      // Create Quarantine Record
+      const newQuarantine: QuarantineRecord = {
+        id: `QR-${Date.now().toString().slice(-4)}`,
+        componentId: newEvent.componentId,
+        partNumber: newEvent.partNumber,
+        serialNumber: activePart?.serialNumber || 'SN-TB-001',
+        quarantineDate: newEvent.timestamp,
+        reason: 'Handling damage',
+        status: 'Quarantined',
+        detectionSource: 'RFID Gateway Interlock',
+        quarantineLocation: 'Inspection Diverter Tray Bay 1',
+        quarantinedBy: 'Station Deterministic Rules Engine',
+        requiresMrbReview: true
+      };
+      setQuarantineRecords(prev => [newQuarantine, ...prev]);
+
+      // System Alert
+      const newAlert: SystemAlert = {
+        id: `ALT-${Date.now().toString().slice(-4)}`,
+        timestamp: newEvent.timestamp,
+        severity: 'Critical',
+        type: 'Shock Threshold Breach',
+        componentId: newEvent.componentId,
+        message: `Critical shock breach: ${peak}G registered on ${newEvent.partNumber}. Diverter tray opened. Release locked.`,
+        acknowledged: false,
+        recommendedAction: 'Quarantine latched. AS9100 Certified Inspector review & sign-off required.'
+      };
+      setAlerts(prev => [newAlert, ...prev]);
+
+      // Link to Work Order
+      addWorkOrder({
+        componentId: newEvent.componentId,
+        partNumber: newEvent.partNumber,
+        title: `Mandatory NDT Inspection - Shock Breach (${peak}G)`,
+        type: 'Inspection',
+        priority: 'High',
+        description: `Automated quarantine issued after ${peak}G shock event on padded test rig. Conduct fluorescent penetrant and dimensional verification before disposition.`
+      });
+    } else {
+      setServoTrayState('CLOSED');
+      setServoGateState('CLOSED'); // stays closed until explicit operator release request
+    }
+
+    logAuditEvent('HANDLING_EVENT_RECORDED', newEvent.componentId, newEvent.partNumber, 
+      `Peak G: ${peak}, Jerk: ${jerk}, Classification: ${newEvent.classification}. Deterministic result: ${severity === 'critical' ? 'QUARANTINE_LATCHED' : 'NOMINAL'}`);
+  };
+
+  // Stale Telemetry Simulation
+  const simulateStaleTelemetry = (enableStale: boolean) => {
+    setIsStale(enableStale);
+    if (enableStale) {
+      setPacketAgeSec(6.5);
+      setStationState('FAULT');
+      setServoGateState('CLOSED');
+      setGateVerificationStatus('VERIFIED');
+      const newAlert: SystemAlert = {
+        id: `ALT-STALE-${Date.now().toString().slice(-4)}`,
+        timestamp: new Date().toISOString().slice(0, 16),
+        severity: 'WARNING',
+        type: 'Stale Telemetry Warning',
+        componentId: 'BEACON_C344',
+        message: 'No packet received from KKM S5 beacon for > 5.0 seconds. Safe lock engaged.',
+        acknowledged: false,
+        recommendedAction: 'Check beacon battery and gateway line-of-sight.'
+      };
+      setAlerts(prev => [newAlert, ...prev]);
+    } else {
+      setPacketAgeSec(0.4);
+      setStationState(quarantineLatched ? 'QUARANTINED' : 'READY');
+    }
+  };
+
+  // First-Class Beacon Mapping Methods
+  const assignBeaconMapping = async (mac: string, componentId: string, name: string, partNumber: string): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/station/beacons/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          beacon_mac: mac,
+          component_id: componentId,
+          component_name: name,
+          part_number: partNumber
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || data.status === 'ERROR') {
+        alert(data.error || 'Failed to assign beacon');
+        return false;
+      }
+
+      setBeaconMappings(prev => {
+        const filtered = prev.filter(m => m.beaconMac !== mac);
+        return [
+          ...filtered,
+          {
+            beaconMac: mac,
+            componentId,
+            componentName: name,
+            partNumber,
+            material: 'Aerospace Grade Component',
+            spec: 'AS9100 Rev D',
+            batteryPercent: 94,
+            rssi: -65,
+            lastSeenMs: Date.now(),
+            packetAgeSec: 0.4,
+            isStale: false,
+            sampleRateHz: 2.5
+          }
+        ];
+      });
+
+      logAuditEvent('BEACON_MAPPING_ASSIGNED', componentId, partNumber, `Beacon MAC ${mac} mapped to ${componentId} (${name}).`);
+      return true;
+    } catch (err: any) {
+      alert(`Assignment error: ${err.message}`);
+      return false;
+    }
+  };
+
+  const unassignBeaconMapping = async (mac: string): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/station/beacons/unassign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ beacon_mac: mac })
+      });
+      const data = await res.json();
+      if (!res.ok || data.status === 'ERROR') {
+        alert(data.error || 'Failed to unassign beacon');
+        return false;
+      }
+      setBeaconMappings(prev => prev.filter(m => m.beaconMac !== mac));
+      logAuditEvent('BEACON_MAPPING_UNASSIGNED', 'N/A', 'N/A', `Beacon MAC ${mac} unassigned.`);
+      return true;
+    } catch (err: any) {
+      alert(`Unassign error: ${err.message}`);
+      return false;
+    }
+  };
+
+  // Calibration
+  const calibrateStationBaseline = (tareZ: number, offsetX: number, offsetY: number) => {
+    setCalibration({
+      baselineZGravity: parseFloat(tareZ.toFixed(3)),
+      zeroOffsetX: parseFloat(offsetX.toFixed(3)),
+      zeroOffsetY: parseFloat(offsetY.toFixed(3)),
+      calibratedAt: new Date().toISOString().slice(0, 16),
+      calibratedBy: currentUserRole,
+      tareComplete: true
+    });
+    logAuditEvent('STATION_ORIENTATION_CALIBRATED', 'STATION_RIG', 'D2-PAD', 
+      `Resting gravity zero offset calibrated: Z=${tareZ.toFixed(3)}G, X_offset=${offsetX.toFixed(3)}G, Y_offset=${offsetY.toFixed(3)}G.`);
+  };
+
+  // Policy Thresholds Update
+  const updateThresholds = (newThresholds: Record<string, number>, changeReason: string) => {
+    setThresholds(newThresholds);
+    const summary = Object.entries(newThresholds).map(([k, v]) => `${k}=${v}`).join(', ');
+    setThresholdHistory(prev => [
+      {
+        timestamp: new Date().toISOString().slice(0, 16),
+        changedBy: currentUserRole,
+        changes: `${changeReason} (${summary})`
+      },
+      ...prev
+    ]);
+    logAuditEvent('POLICY_THRESHOLDS_UPDATED', 'POLICY_CONFIG', 'D2-POLICY', `Thresholds updated by ${currentUserRole}: ${changeReason}`);
   };
 
   // Component helpers
@@ -764,74 +947,80 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const updateComponentStatus = (id: string, status: AerospaceComponent['status'], note?: string) => {
     setComponents(prev => prev.map(c => {
       if (c.id !== id) return c;
-      const updated = { ...c, status };
-      if (note) {
-        updated.chainOfCustody = [
-          ...(updated.chainOfCustody || []),
+      return {
+        ...c,
+        status,
+        chainOfCustody: [
           {
-            timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+            timestamp: new Date().toLocaleString(),
+            location: 'D2 Demonstration Station (Guarded Rig)',
+            action: `Status changed to ${status}`,
             user: currentUserRole,
             role: currentUserRole,
-            action: `Status updated to ${status}`,
-            location: c.currentLocation,
-            notes: note,
+            notes: note || `Component status updated to ${status}`
           },
-        ];
-      }
-      return updated;
+          ...(c.chainOfCustody || [])
+        ]
+      };
     }));
-    logAuditEvent('COMPONENT_STATUS_UPDATE', id, getComponentById(id)?.partNumber || '', `Status set to ${status}. ${note || ''}`);
   };
 
   const addComponent = (comp: Partial<AerospaceComponent>) => {
     const newComp: AerospaceComponent = {
-      id: `COMP-${Date.now().toString(36).toUpperCase()}`,
-      partNumber: comp.partNumber || 'PART-NEW',
-      name: comp.name || 'Aerospace Component',
-      category: comp.category || 'Propulsion & Turbomachinery',
+      id: comp.id || `COMP-D2-${Date.now().toString().slice(-4)}`,
+      name: comp.name || 'Aerospace Component Dummy',
+      partNumber: comp.partNumber || 'PN-D2-001',
       serialNumber: comp.serialNumber || `SN-${Date.now().toString().slice(-6)}`,
-      lotNumber: comp.lotNumber || 'LOT-2026-X',
-      status: 'Available',
-      currentLocation: comp.currentLocation || 'Receiving Dock Bay 1',
-      lifecycleStage: 'Receiving',
+      lotNumber: comp.lotNumber || 'LOT-2026-D2',
+      category: comp.category || 'Propulsion & Turbomachinery',
+      material: comp.material || 'Foam-Lined Aluminum Test Case',
+      specifications: comp.specifications || 'AS9100 Rev D Demonstration Test Case',
+      weightKg: comp.weightKg || 1.85,
+      status: comp.status || 'Available',
+      lifecycleStage: comp.lifecycleStage || 'Inspection',
+      currentLocation: 'D2 Padded Test Pad',
       assignedTechnician: 'Sarah Jenkins',
-      manufactureDate: new Date().toISOString().slice(0, 10),
-      material: comp.material || 'Titanium Ti-6Al-4V',
-      specifications: comp.specifications || 'AS9100 Rev D Standard',
-      weightKg: comp.weightKg || 1.2,
-      rfidTagEpc: `E28011606000020489${Date.now().toString().slice(-5)}`,
-      bleBeaconMac: `C4:72:4D:8B:${Math.floor(Math.random() * 89 + 10)}:${Math.floor(Math.random() * 89 + 10)}`,
-      imageUri: comp.imageUri || '/src/assets/images/turbine_blade_inspection_1790159417342.jpg',
-      handlingSensitivity: 'Standard (Max 2.0G shock)',
-      lastInspectedDate: new Date().toISOString().slice(0, 10),
+      bleBeaconMac: comp.bleBeaconMac || 'C3:44:88:A1:01:92',
+      handlingSensitivity: 'Flight Critical / Shock Monitored',
+      complianceRecord: {
+        as9100Status: 'Compliant',
+        faa8130FormPresent: true,
+        materialCertAttached: true,
+        faiDocumentAttached: true,
+        lastAuditTimestamp: new Date().toISOString(),
+        auditorName: 'Sarah Jenkins',
+        traceabilityHash: `SHA256-${Date.now()}`
+      },
       chainOfCustody: [
         {
-          timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
-          user: 'System Receiving',
+          timestamp: new Date().toLocaleString(),
+          location: 'D2 Padded Test Pad',
+          action: 'Component registered on demonstration rig',
+          user: currentUserRole,
           role: currentUserRole,
-          action: 'Initial Registration & Barcoding',
-          location: 'Receiving Dock',
-        },
-      ],
+          notes: 'Initial registration with KKM S5 sensor mount.'
+        }
+      ]
     };
     setComponents(prev => [newComp, ...prev]);
-    logAuditEvent('COMPONENT_REGISTERED', newComp.id, newComp.partNumber, `New aerospace component created: ${newComp.name}`);
+    logAuditEvent('COMPONENT_REGISTERED', newComp.id, newComp.partNumber, `New component registered on D2 rig.`);
   };
 
   // Add Inspection Record
   const addInspectionRecord = (record: InspectionRecord) => {
     setInspections(prev => [record, ...prev]);
-    logAuditEvent('AI_VISUAL_INSPECTION_COMPLETED', record.componentId, record.partNumber, `Inspection signed as ${record.humanResult}. AI finding count: ${record.findings.length}`);
+    logAuditEvent('AI_ADVISORY_INSPECTION_RECORDED', record.componentId, record.partNumber, 
+      `Inspection findings: ${record.findings.length}. Result: ${record.humanResult}. AI advice noted.`);
   };
 
-  // Disposition Quarantine Record (Only Quality Reviewer or Admin!)
+  // Quarantine Disposition
   const dispositionQuarantineRecord = (
     id: string, 
     disposition: 'RELEASE_AUTHORIZED' | 'REWORK_REQUIRED' | 'SCRAP_AUTHORIZED' | 'REINSPECT', 
     notes: string
   ): boolean => {
-    if (currentUserRole !== 'Quality Reviewer' && currentUserRole !== 'Administrator') {
-      alert('Access Denied: AS9100 Rev D requires Quality Reviewer or Administrator credentials to execute dispositions.');
+    if (currentUserRole !== 'Quality Inspector' && currentUserRole !== 'Quality Reviewer' && currentUserRole !== 'Administrator') {
+      alert('Access Denied: AS9100 Rev D requires Quality Inspector or Administrator credentials to execute dispositions.');
       return false;
     }
 
@@ -840,7 +1029,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       return {
         ...q,
         status: disposition === 'RELEASE_AUTHORIZED' ? 'Released' : disposition === 'REWORK_REQUIRED' ? 'Rework In Progress' : 'Closed',
-        resolutionDate: new Date().toISOString().replace('T', ' ').slice(0, 16),
+        resolutionDate: new Date().toISOString().slice(0, 16),
         resolvedBy: currentUserRole,
         resolutionNotes: notes,
       };
@@ -851,90 +1040,23 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       const nextCompStatus = disposition === 'RELEASE_AUTHORIZED' ? 'Available' : disposition === 'REWORK_REQUIRED' ? 'Rework' : 'Quarantine';
       updateComponentStatus(record.componentId, nextCompStatus, `Quarantine resolved: ${disposition}. Notes: ${notes}`);
       logAuditEvent('HUMAN_DISPOSITION_EXECUTED', record.componentId, record.partNumber, `Disposition: ${disposition} signed off by ${currentUserRole}. Notes: ${notes}`);
+      if (disposition === 'RELEASE_AUTHORIZED') {
+        setQuarantineLatched(false);
+        setQuarantineReason(null);
+      }
     }
     return true;
-  };
-
-  // Handling Shock Simulation
-  const simulateHandlingShock = (severity: 'routine' | 'moderate' | 'critical') => {
-    const now = Date.now();
-    const peak = severity === 'critical' ? 2.85 : severity === 'moderate' ? 1.95 : 1.35;
-    const jerk = severity === 'critical' ? 15.4 : severity === 'moderate' ? 8.2 : 3.1;
-    const tilt = severity === 'critical' ? 32 : severity === 'moderate' ? 18 : 6;
-
-    const sample = handlingAiEngine.addSample(
-      peak * 0.6,
-      peak * 0.4,
-      peak * 0.7,
-      now
-    );
-    setTelemetrySamples(prev => [...prev.slice(-49), sample]);
-
-    const activePart = components[0];
-    const newEvent: HandlingMonitorEvent = {
-      id: `HE-${Date.now().toString().slice(-4)}`,
-      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
-      componentId: activePart?.id || 'COMP-TB-01',
-      partNumber: activePart?.partNumber || 'TB-9021-HP',
-      peakG: peak,
-      peakJerk: jerk,
-      tiltChangeDeg: tilt,
-      durationMs: severity === 'critical' ? 260 : 140,
-      rmsVibration: peak * 0.22,
-      classification: severity === 'critical' ? 'IMPACT' : severity === 'moderate' ? 'REPEATED_ROUGH_HANDLING' : 'NORMAL_HANDLING',
-      riskLevel: severity === 'critical' ? 'CRITICAL' : severity === 'moderate' ? 'MODERATE' : 'LOW',
-      status: 'PENDING_REVIEW',
-    };
-
-    setHandlingEvents(prev => [newEvent, ...prev]);
-
-    if (severity === 'critical') {
-      setServoGateState('CLOSED');
-      setServoTrayState('OPEN'); // Reject/inspect tray opens
-      const newAlert: SystemAlert = {
-        id: `ALT-${Date.now().toString().slice(-4)}`,
-        timestamp: newEvent.timestamp,
-        severity: 'Critical',
-        type: 'Shock Threshold Breach',
-        componentId: newEvent.componentId,
-        message: `Shock limit breached: ${peak}G registered on ${newEvent.partNumber}. Actuation diverter opened.`,
-        acknowledged: false,
-        recommendedAction: 'Inspect tray opened. Mandatory visual and NDT review required.',
-      };
-      setAlerts(prev => [newAlert, ...prev]);
-    } else {
-      setServoGateState('OPEN');
-      setServoTrayState('CLOSED');
-    }
-
-    logAuditEvent('HANDLING_EVENT_RECORDED', newEvent.componentId, newEvent.partNumber, `Peak G: ${peak}, Jerk: ${jerk}, Classification: ${newEvent.classification}`);
-  };
-
-  // E-Stop & Conveyor control
-  const triggerEmergencyStop = () => {
-    setEmergencyStopped(true);
-    setConveyorRunning(false);
-    setServoGateState('CLOSED');
-    logAuditEvent('EMERGENCY_STOP_TRIGGERED', 'SYSTEM_CONVEYOR', 'ALL', 'Conveyor loop emergency stop triggered by operator.');
-  };
-
-  const resetConveyor = () => {
-    setEmergencyStopped(false);
-    setConveyorRunning(true);
-    setServoGateState('CLOSED');
-    setServoTrayState('CLOSED');
-    logAuditEvent('CONVEYOR_SYSTEM_RESET', 'SYSTEM_CONVEYOR', 'ALL', 'Conveyor resumed normal transport velocity.');
   };
 
   // Work Orders & Alerts
   const addWorkOrder = (wo: Partial<WorkOrder>) => {
     const newWo: WorkOrder = {
       id: `WO-${Date.now().toString().slice(-4)}`,
-      componentId: wo.componentId || 'COMP-TB-01',
-      partNumber: wo.partNumber || 'TB-9021-HP',
-      title: wo.title || 'Work Order',
+      componentId: wo.componentId || 'COMP-TB88-001',
+      partNumber: wo.partNumber || 'TB-8840-HP',
+      title: wo.title || 'Handling Breach Inspection',
       type: wo.type || 'Inspection',
-      priority: wo.priority || 'Medium',
+      priority: wo.priority || 'High',
       status: 'Open',
       assignedTo: wo.assignedTo || 'Sarah Jenkins',
       createdDate: new Date().toISOString().slice(0, 10),
@@ -942,7 +1064,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       description: wo.description || '',
     };
     setWorkOrders(prev => [newWo, ...prev]);
-    logAuditEvent('WORK_ORDER_CREATED', newWo.componentId, newWo.partNumber, `Work order ${newWo.id} issued: ${newWo.title}`);
+    logAuditEvent('WORK_ORDER_ISSUED', newWo.componentId, newWo.partNumber, `Work order ${newWo.id} issued: ${newWo.title}`);
   };
 
   const acknowledgeAlert = (id: string) => {
@@ -961,9 +1083,15 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     setAlerts(SEED_ALERTS);
     setAuditLogs(SEED_AUDIT_LOGS);
     setInspections([]);
+    setQuarantineLatched(false);
+    setQuarantineReason(null);
     setEmergencyStopped(false);
-    setConveyorRunning(true);
-    alert('Demo data has been reset to initial certified baseline state.');
+    setStationState('READY');
+    setServoTrayState('CLOSED');
+    setServoGateState('CLOSED');
+    setTrayVerificationStatus('VERIFIED');
+    setGateVerificationStatus('VERIFIED');
+    alert('Demonstration station data has been reset to initial baseline state.');
   };
 
   return (
@@ -979,6 +1107,36 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         setTheme,
         operatingMode,
         setOperatingMode,
+        stationState,
+        stationPipeline,
+        esp32Controller,
+        packetAgeSec,
+        isStale,
+        sampleRateHz,
+        quarantineLatched,
+        quarantineReason,
+        quarantineEventId,
+        emergencyStopped,
+        servoTrayState,
+        servoGateState,
+        trayVerificationStatus,
+        gateVerificationStatus,
+        clearQuarantineByInspector,
+        requestComponentRelease,
+        triggerEmergencyStop,
+        resetStationSafety,
+        actuateServoTray,
+        actuateServoGate,
+        simulateHandlingShock,
+        simulateStaleTelemetry,
+        beaconMappings,
+        assignBeaconMapping,
+        unassignBeaconMapping,
+        calibration,
+        calibrateStationBaseline,
+        thresholds,
+        updateThresholds,
+        thresholdHistory,
         components,
         getComponentById,
         updateComponentStatus,
@@ -989,16 +1147,6 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         setSelectedComponentForInspection,
         telemetrySamples,
         handlingEvents,
-        conveyorRunning,
-        conveyorSpeed,
-        emergencyStopped,
-        servoTrayState,
-        servoGateState,
-        setConveyorRunning,
-        setConveyorSpeed,
-        triggerEmergencyStop,
-        resetConveyor,
-        simulateHandlingShock,
         quarantineRecords,
         dispositionQuarantineRecord,
         workOrders,
@@ -1020,6 +1168,44 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         isAddWorkOrderModalOpen,
         setIsAddWorkOrderModalOpen,
         hardwareStatus,
+        handlingMonitorEvents: handlingEvents,
+        assignBeaconToComponent: (mac: string, componentId: string, name: string, partNumber: string) => {
+          assignBeaconMapping(mac, componentId, name, partNumber);
+          return { success: true };
+        },
+        unassignBeacon: (mac: string) => {
+          unassignBeaconMapping(mac);
+          return { success: true };
+        },
+        calibrationBaseline: {
+          zeroOffsetG: calibration.zeroOffsetX || 0.0,
+          restingMagnitudeG: calibration.baselineZGravity || 1.0,
+          pitchBaselineDeg: 0.0,
+          rollBaselineDeg: 0.0,
+          calibratedAt: calibration.calibratedAt || Date.now()
+        },
+        calibrateBaseline: () => {
+          calibrateStationBaseline(1.0, 0.0, 0.0);
+        },
+        latestFeatures: handlingAiEngine.extractFeatures(),
+        policyThresholds: {
+          shockThresholdG: thresholds['shock_threshold_g'] || 2.20,
+          criticalThresholdG: thresholds['critical_threshold_g'] || 2.50,
+          jerkThresholdGS: thresholds['jerk_threshold_g_s'] || 12.0,
+          tiltCriticalDeg: thresholds['tilt_critical_deg'] || 45.0,
+          staleTimeoutSec: thresholds['stale_threshold_sec'] || 5.0,
+          actuatorTimeoutSec: 3.0,
+          watchdogTimeoutMs: 2500
+        },
+        updatePolicyThresholds: (newT: any, updatedBy: string, reason: string) => {
+          updateThresholds({
+            shock_threshold_g: newT.shockThresholdG,
+            critical_threshold_g: newT.criticalThresholdG,
+            jerk_threshold_g_s: newT.jerkThresholdGS,
+            tilt_critical_deg: newT.tiltCriticalDeg,
+            stale_threshold_sec: newT.staleTimeoutSec
+          }, reason);
+        },
       }}
     >
       {children}

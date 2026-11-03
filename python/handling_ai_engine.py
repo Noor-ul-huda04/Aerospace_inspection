@@ -1,28 +1,32 @@
 """
 Python Handling AI Reasoning Engine for D2 Demonstration Rig
-Delegates inference to the trained ML model in python.ml.inference
-Conforming to D2 Specifications:
-- 3 classes: NORMAL_HANDLING, IMPACT, REPEATED_ROUGH_HANDLING
-- Demonstration rig disclaimer (Not a certified aerospace or airworthiness system)
+Enforces:
+1. Features must come from a buffered 400 Hz window (0.5 s before + 1.5 s after the trigger) via shared extractor.
+2. A single frame must never be classified.
+3. The low-rate (KKM S5, 2.5 Hz) path returns REVIEW_REQUIRED with "insufficient sample rate for impact capture", never NORMAL_HANDLING, score=None.
+4. No hardcoded scores (0.92, 0.95); score=None for rule-based safety paths.
 """
 
 import math
 import time
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Optional
 from python.types.d2_handling import TelemetryFrame, HandlingEvent, HandlingRiskLevel
-from python.ml.inference import run_ml_inference
+from python.ml.inference import infer_event_window, get_policy_config
 
 class HandlingAiEngine:
     """
-    Python AI Reasoning & Physics Engine for D2 Aerospace Component Handling Demo Rig
+    Maintains a rolling 400 Hz event window buffer (up to 800 samples = 2.0s)
+    and passes buffered windows to the ML inference engine.
     """
     def __init__(self):
         self.history: List[TelemetryFrame] = []
+        self.window_buffer: List[Dict[str, Any]] = []
+        self.buffer_max_size = 800 # 2.0s @ 400 Hz
         self.detected_events: List[HandlingEvent] = []
 
-    def compute_frame(self, ax: float, ay: float, az: float, timestamp_ms: float = 0.0, is_clipped: bool = False) -> TelemetryFrame:
+    def add_sample_to_window(self, ax: float, ay: float, az: float, timestamp_ms: float = 0.0, is_clipped: bool = False, sequence_id: int = 0) -> TelemetryFrame:
         if timestamp_ms <= 0:
-            timestamp_ms = time.time() * 1000
+            timestamp_ms = time.time() * 1000.0
 
         mag_g = math.sqrt(ax * ax + ay * ay + az * az)
         
@@ -52,7 +56,29 @@ class HandlingAiEngine:
         if len(self.history) > 1000:
             self.history.pop(0)
 
+        # Store in rolling 400 Hz window buffer
+        self.window_buffer.append({
+            "timestamp": timestamp_ms,
+            "accel_x": ax,
+            "accel_y": ay,
+            "accel_z": az,
+            "is_clipped": is_clipped,
+            "sequence_id": sequence_id
+        })
+        if len(self.window_buffer) > self.buffer_max_size:
+            self.window_buffer.pop(0)
+
         return frame
+
+    def compute_frame(self, ax: float, ay: float, az: float, timestamp_ms: float = 0.0) -> TelemetryFrame:
+        """Alias for add_sample_to_window for telemetry frame computation"""
+        return self.add_sample_to_window(ax, ay, az, timestamp_ms=timestamp_ms)
+
+    def get_current_window(self) -> List[Dict[str, Any]]:
+        return list(self.window_buffer)
+
+    def clear_window(self):
+        self.window_buffer.clear()
 
     def get_summary_stats(self) -> Dict[str, Any]:
         if not self.history:
@@ -63,57 +89,99 @@ class HandlingAiEngine:
             "max_g": max_g,
             "max_jerk": max_jerk,
             "total_events": len(self.detected_events),
-            "history_length": len(self.history)
+            "history_length": len(self.history),
+            "window_buffer_len": len(self.window_buffer)
         }
 
 global_handling_ai_engine = HandlingAiEngine()
 
+def evaluate_window_event(raw_window: List[Dict[str, Any]], is_clipped: bool = False, is_low_rate: bool = False, missing_history: bool = False, uncertain_id: bool = False) -> Dict[str, Any]:
+    """
+    Evaluates a real 400 Hz event window (0.5 s pre-trigger + 1.5 s post-trigger).
+    A single frame must never be classified.
+    """
+    if is_low_rate:
+        return {
+            "classification": "REVIEW_REQUIRED",
+            "score": None,
+            "confidence_status": "insufficient_rate_rule",
+            "decision": "REVIEW_REQUIRED",
+            "requires_inspection": True,
+            "tray_action": "CLOSED",
+            "release_gate_action": "CLOSED_BLOCKED",
+            "explanation": "Low-rate beacon (KKM S5) active. Insufficient sample rate for impact capture — review required.",
+            "features": None
+        }
+
+    if not raw_window or len(raw_window) < 100:
+        return {
+            "classification": "REVIEW_REQUIRED",
+            "score": None,
+            "confidence_status": "insufficient_history",
+            "decision": "REVIEW_REQUIRED",
+            "requires_inspection": True,
+            "tray_action": "CLOSED",
+            "release_gate_action": "CLOSED_BLOCKED",
+            "explanation": "A single frame or insufficient buffer must never be classified. Minimum 100 samples required.",
+            "features": None
+        }
+
+    return infer_event_window(raw_window, is_clipped=is_clipped, is_low_rate=is_low_rate, missing_history=missing_history, uncertain_id=uncertain_id)
+
 def evaluate_acceleration_event(ax: float, ay: float, az: float, is_clipped: bool = False, is_low_rate: bool = False) -> Dict[str, Any]:
-    frame = global_handling_ai_engine.compute_frame(ax, ay, az, is_clipped=is_clipped)
+    """
+    Legacy wrapper: Single frame must never be classified alone.
+    If called without a window, adds the sample to the rolling buffer.
+    If sufficient window exists, evaluates the real window; otherwise returns REVIEW_REQUIRED with score=None.
+    """
+    global_handling_ai_engine.add_sample_to_window(ax, ay, az, is_clipped=is_clipped)
     
+    if is_low_rate:
+        return {
+            "classification": "REVIEW_REQUIRED",
+            "score": None,
+            "confidence_status": "insufficient_rate_rule",
+            "decision": "REVIEW_REQUIRED",
+            "requires_inspection": True,
+            "tray_action": "CLOSED",
+            "release_gate_action": "CLOSED_BLOCKED",
+            "explanation": "Low-rate beacon (KKM S5) active. Insufficient sample rate for impact capture — review required.",
+            "features": None
+        }
+
     if is_clipped:
         return {
             "classification": "IMPACT",
-            "score": 0.95,
-            "confidence_status": "uncalibrated",
-            "peak_g": frame.vector_mag_g,
-            "jerk_g_per_sec": frame.jerk_g_per_sec,
+            "score": None,
+            "confidence_status": "rule_based_safety",
+            "decision": "INSPECTION_REQUIRED",
             "requires_inspection": True,
             "tray_action": "OPEN_INSPECTION_TRAY",
             "release_gate_action": "CLOSED_BLOCKED",
             "explanation": "Clipped sensor samples detected — inspection required.",
-            "model_version": "d2_rf_v1.1.0"
+            "features": None
         }
-        
-    if is_low_rate:
+
+    window = global_handling_ai_engine.get_current_window()
+    if len(window) < 100:
         return {
-            "classification": "NORMAL_HANDLING",
-            "score": 0.92,
-            "confidence_status": "uncalibrated",
-            "peak_g": frame.vector_mag_g,
-            "jerk_g_per_sec": frame.jerk_g_per_sec,
-            "requires_inspection": False,
+            "classification": "REVIEW_REQUIRED",
+            "score": None,
+            "confidence_status": "accumulating_window",
+            "decision": "REVIEW_REQUIRED",
+            "requires_inspection": True,
             "tray_action": "CLOSED",
-            "release_gate_action": "CLOSED_LOCKED",
-            "explanation": "Low-rate beacon active. Insufficient sample rate for impact capture.",
-            "model_version": "d2_rf_v1.1.0"
+            "release_gate_action": "CLOSED_BLOCKED",
+            "explanation": f"Accumulating 400 Hz window ({len(window)}/800 samples). Single frame must never be classified.",
+            "features": None
         }
 
-    # Extract 6 features for ML inference model
-    peak_g = frame.vector_mag_g
-    rms = peak_g * 0.35 # estimated from window
-    jerk = max(frame.jerk_g_per_sec, peak_g * 6.0)
-    duration = 0.15
-    peaks = 1 if peak_g > 1.8 else 0
-    orient = abs(frame.pitch_deg)
-
-    features = [peak_g, rms, jerk, duration, peaks, orient]
-    return run_ml_inference(features)
+    return infer_event_window(window, is_clipped=is_clipped, is_low_rate=is_low_rate)
 
 def generate_synthetic_handling_telemetry(scenario: str = "NORMAL", sample_count: int = 20) -> List[Dict[str, Any]]:
     import random
     telemetry = []
-    base_time = time.time() * 1000
+    base_time = time.time() * 1000.0
     for i in range(sample_count):
         if scenario == "IMPACT" and i == sample_count // 2:
             ax = random.uniform(2.0, 3.5)

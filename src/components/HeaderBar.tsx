@@ -59,7 +59,7 @@ export const HeaderBar: React.FC = () => {
     setTheme,
     emergencyStopped,
     triggerEmergencyStop,
-    resetConveyor,
+    resetStationSafety,
     setIsNewScanModalOpen,
     setIsAddComponentModalOpen,
     operatingMode,
@@ -123,8 +123,8 @@ export const HeaderBar: React.FC = () => {
   const unacknowledged = alerts.filter(a => !a.acknowledged);
 
   const roles: UserRole[] = [
+    'Operator',
     'Quality Inspector',
-    'Quality Reviewer',
     'Administrator',
   ];
 
@@ -183,28 +183,30 @@ export const HeaderBar: React.FC = () => {
       {/* Right Controls */}
       <div className="flex items-center gap-3 lg:gap-4">
         {/* Operating Mode */}
-        <div className="flex items-center bg-slate-100 dark:bg-slate-900/90 p-0.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs select-none shadow-xs">
+        <div className="flex items-center bg-slate-900 p-0.5 rounded-xl border border-slate-700 text-xs select-none shadow-sm">
           <button
             onClick={() => setOperatingMode('demo')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition cursor-pointer text-xs ${
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition cursor-pointer text-xs ${
               operatingMode === 'demo'
-                ? 'bg-cyan-600 text-white shadow-xs font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
+                ? 'bg-sky-600 text-white font-bold shadow-sm'
+                : 'text-slate-400 hover:text-white font-medium'
             }`}
+            title="Synthetic BLE Beacon Simulator (~2.5 Hz advertising)"
           >
-            <Sliders className="w-3.5 h-3.5" />
-            <span className="font-mono">Demo</span>
+            <Sliders className="w-3.5 h-3.5 text-sky-300" />
+            <span className="font-mono text-[11px]">SIMULATION</span>
           </button>
           <button
             onClick={() => setOperatingMode('live')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition cursor-pointer text-xs ${
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition cursor-pointer text-xs ${
               operatingMode === 'live'
-                ? 'bg-emerald-600 text-white shadow-xs font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium'
+                ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                : 'text-slate-400 hover:text-white font-medium'
             }`}
+            title="Real Hardware GAO 217030 Gateway Webhook Ingestion"
           >
-            <span className={`w-2 h-2 rounded-full ${operatingMode === 'live' ? 'bg-white animate-pulse' : 'bg-emerald-500'}`}></span>
-            <span className="font-mono">Live</span>
+            <span className={`w-2 h-2 rounded-full ${operatingMode === 'live' ? 'bg-white animate-pulse' : 'bg-emerald-400'}`}></span>
+            <span className="font-mono text-[11px]">REAL GATEWAY</span>
           </button>
         </div>
 
@@ -221,7 +223,7 @@ export const HeaderBar: React.FC = () => {
 
         {/* Safety */}
         <button
-          onClick={() => emergencyStopped ? resetConveyor() : triggerEmergencyStop()}
+          onClick={() => emergencyStopped ? resetStationSafety() : triggerEmergencyStop()}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer border ${
             emergencyStopped
               ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse border-rose-600 shadow-md'

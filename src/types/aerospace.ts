@@ -1,8 +1,9 @@
 export type UserRole = 
+  | 'Operator'
+  | 'Quality Inspector'
+  | 'Administrator'
   | 'Inspector'
   | 'Quality Reviewer'
-  | 'Administrator'
-  | 'Quality Inspector'
   | 'Maintenance Engineer'
   | 'Operations Manager'
   | 'Viewer';

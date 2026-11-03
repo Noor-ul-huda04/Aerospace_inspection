@@ -440,22 +440,72 @@ app.get('/api/hardware/bom', async (req, res) => {
   res.json(result);
 });
 
-// Live physical demonstration station status (Servos, switches, base)
+// Live physical demonstration station status (ESP32, Servos, Switches, Pipeline)
 app.get('/api/hardware/station', async (req, res) => {
   const result = await callPythonBridge('get_station_hardware_status');
   res.json(result);
 });
 
-// Execute formal handling workflow sequence (Scenario A or Scenario B)
-app.post('/api/hardware/sequence/run', async (req, res) => {
-  const result = await callPythonBridge('execute_handling_sequence', req.body);
+// Alias for station status
+app.get('/api/station/status', async (req, res) => {
+  const result = await callPythonBridge('get_station_hardware_status');
   res.json(result);
 });
 
-// Simulator scenario controls: NORMAL, ABNORMAL_SHOCK, HIGH_JERK, EXCESSIVE_TILT, BEACON_OFFLINE, DELAYED_PACKET
+// ESP32 local controller commands (OPEN_TRAY, CLOSE_TRAY, OPEN_GATE, CLOSE_GATE, LOCK_SAFE, HEARTBEAT, RESET)
+app.post('/api/station/controller/command', async (req, res) => {
+  const result = await callPythonBridge('esp32_command', req.body);
+  res.json(result);
+});
+
+// Physical Emergency Stop toggle (mirrors physical latching button on rig)
+app.post('/api/station/estop/physical', async (req, res) => {
+  const result = await callPythonBridge('trigger_physical_estop', req.body);
+  res.json(result);
+});
+
+// Role-gated quarantine clearance by Quality Inspector
+app.post('/api/station/quarantine/clear', async (req, res) => {
+  const result = await callPythonBridge('clear_quarantine', req.body);
+  res.json(result);
+});
+
+// Operator Release Request
+app.post('/api/station/release/request', async (req, res) => {
+  const result = await callPythonBridge('request_release', req.body);
+  res.json(result);
+});
+
+// First-class Beacon Mapping endpoints
+app.get('/api/station/beacons/mappings', async (req, res) => {
+  const result = await callPythonBridge('get_beacon_mappings');
+  res.json(result);
+});
+
+app.post('/api/station/beacons/assign', async (req, res) => {
+  const result = await callPythonBridge('assign_beacon', req.body);
+  res.json(result);
+});
+
+app.post('/api/station/beacons/unassign', async (req, res) => {
+  const result = await callPythonBridge('unassign_beacon', req.body);
+  res.json(result);
+});
+
+// Simulator scenario controls: NORMAL, ABNORMAL_SHOCK, ROUGH_HANDLING, CLIPPED_SAMPLE, STALE_DATA
 app.post('/api/simulation/control', async (req, res) => {
   const result = await callPythonBridge('simulation_control', req.body);
   res.json(result);
+});
+
+// ML Inference Endpoint: delegates window feature/samples classification to Python ML engine
+app.post('/api/handling/infer', async (req, res) => {
+  try {
+    const result = await callPythonBridge('ml_infer', req.body);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'ML Inference failed', status: 'ERROR' });
+  }
 });
 
 // -----------------------------------------------------------------------------

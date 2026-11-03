@@ -1,7 +1,18 @@
 [
   "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_clipped_samples",
   "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_low_rate_beacon",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_missing_history",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_out_of_range_features",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_fault_uncertain_policy_score",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_feature_extraction_and_frame_computation",
   "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_feature_extraction_and_normal_handling",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_hardware_safety_interlock_gate_block",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_hardware_switch_verification_tray",
   "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_impact_classification",
-  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_ml_inference_out_of_range"
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_ml_inference_out_of_range",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_model_bundle_integrity_and_version",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_normal_handling_with_controlled_rotation",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_repeated_rough_handling",
+  "python/tests/test_handling_ai_engine.py::TestD2HandlingAndFaults::test_single_frame_refused",
+  "python/tests/test_schema_validation.py::TestSchemaValidation::test_valid_inspection_schema"
 ]

@@ -1,19 +1,15 @@
 import React from 'react';
-import { AerospaceProvider, usePhysicalAi } from './context/AerospaceContext';
+import { AerospaceProvider, useAerospace } from './context/AerospaceContext';
 import { Sidebar } from './components/Sidebar';
 import { HeaderBar } from './components/HeaderBar';
 
-// Core Focused Views
-import { DashboardView } from './components/DashboardView';
+// Views
+import { StationView } from './components/station/StationView';
 import { ComponentsView } from './components/ComponentsView';
-import { AiInspectionWorkspace } from './components/AiInspectionWorkspace';
-import { HandlingMonitorView } from './components/HandlingMonitorView';
-import { QuarantineReworkView } from './components/QuarantineReworkView';
+import { EventsQuarantineView } from './components/EventsQuarantineView';
 import { WorkOrdersView } from './components/WorkOrdersView';
 import { AuditHistoryView } from './components/AuditHistoryView';
-import { LiveRoomView } from './components/LiveRoomView';
 import { SettingsView } from './components/SettingsView';
-import { AlertsView } from './components/AlertsView';
 
 // Modals
 import { ComponentDetailModal } from './components/ComponentDetailModal';
@@ -29,48 +25,50 @@ export const AppContent: React.FC = () => {
     setViewingComponentModal,
     viewingComplianceModal,
     setViewingComplianceModal
-  } = usePhysicalAi();
+  } = useAerospace();
 
   const renderActiveView = () => {
     switch (activeTab) {
+      case 'station':
       case 'dashboard':
-        return <DashboardView />;
+      case 'handling_monitor':
+        return <StationView />;
       case 'components':
         return <ComponentsView />;
-      case 'ai_inspection':
-        return <AiInspectionWorkspace />;
-      case 'handling_monitor':
-        return <HandlingMonitorView />;
+      case 'events_quarantine':
       case 'quality_review':
-        return <QuarantineReworkView />;
+      case 'alerts':
+        return <EventsQuarantineView />;
       case 'work_orders':
         return <WorkOrdersView />;
+      case 'reports':
       case 'audit_reports':
         return <AuditHistoryView />;
-      case 'spatial_tracking':
-        return <LiveRoomView />;
       case 'settings':
         return <SettingsView />;
-      case 'alerts':
-        return <AlertsView />;
       default:
-        return <DashboardView />;
+        return <StationView />;
     }
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-[#070b13] text-slate-900 dark:text-slate-100 antialiased font-sans transition-colors">
+    <div className="flex flex-col min-h-screen bg-slate-950 text-slate-100 antialiased font-sans">
       <div className="flex w-full flex-1 min-h-0">
-        {/* 7-Item Focused Sidebar */}
+        {/* Streamlined 6-Item Sidebar */}
         <Sidebar />
 
         {/* Main Content Area */}
         <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
           <HeaderBar />
 
-          <main className="flex-1 p-4 lg:p-6 pb-20">
+          <main className="flex-1 p-4 lg:p-6 pb-12">
             {renderActiveView()}
           </main>
+
+          {/* Footer Disclaimer */}
+          <footer className="py-2.5 px-4 bg-slate-950 border-t border-slate-900 text-center text-[11px] text-slate-500 font-sans select-none">
+            Demonstration system, not a certified aerospace safety system.
+          </footer>
         </div>
       </div>
 

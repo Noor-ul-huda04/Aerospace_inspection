@@ -1,0 +1,242 @@
+import React, { useState } from 'react';
+import { useAerospace, HandlingMonitorEvent } from '../context/AerospaceContext';
+import { 
+  AlertTriangle, 
+  ShieldCheck, 
+  Clock, 
+  Search, 
+  Filter, 
+  Eye, 
+  Download,
+  FileCheck2,
+  Lock,
+  CheckCircle2,
+  Activity
+} from 'lucide-react';
+import { EventDetailModal } from './station/EventDetailModal';
+import { InspectorClearanceModal } from './station/InspectorClearanceModal';
+
+export const EventsQuarantineView: React.FC = () => {
+  const { 
+    handlingMonitorEvents, 
+    quarantineLatched, 
+    quarantineReason, 
+    quarantineEventId,
+    currentUserRole 
+  } = useAerospace();
+
+  const [filter, setFilter] = useState<'ALL' | 'CRITICAL' | 'MODERATE' | 'QUARANTINED'>('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedEvent, setSelectedEvent] = useState<HandlingMonitorEvent | null>(null);
+  const [showClearanceModal, setShowClearanceModal] = useState(false);
+
+  const filteredEvents = handlingMonitorEvents.filter((e: HandlingMonitorEvent) => {
+    const matchesSearch = e.componentId.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          e.partNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          e.id.toLowerCase().includes(searchTerm.toLowerCase());
+    if (!matchesSearch) return false;
+    if (filter === 'CRITICAL') return e.riskLevel === 'CRITICAL';
+    if (filter === 'MODERATE') return e.riskLevel === 'MODERATE';
+    if (filter === 'QUARANTINED') return e.status === 'QUARANTINED' || e.riskLevel === 'CRITICAL';
+    return true;
+  });
+
+  return (
+    <div className="space-y-6 pb-12">
+      {/* Active Quarantine Alert if latched */}
+      {quarantineLatched && (
+        <div className="bg-rose-950/80 border-2 border-rose-500 rounded-xl p-5 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 bg-rose-500/20 border border-rose-400 rounded-lg text-rose-300">
+              <Lock className="w-6 h-6 animate-pulse" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-rose-100 uppercase tracking-wide">
+                  Station Hardware Latched in Quarantine
+                </h3>
+                {quarantineEventId && <span className="font-mono text-xs text-rose-300 font-bold">({quarantineEventId})</span>}
+              </div>
+              <p className="text-xs text-rose-200 mt-0.5">
+                {quarantineReason || 'Critical threshold breach recorded. Release gate locked shut, diverter tray deployed.'}
+              </p>
+              <p className="text-[11px] text-rose-300/80 mt-1">
+                AS9100 Rev D Mandate: Zero autonomous self-clearing. Requires signed Quality Inspector disposition.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setShowClearanceModal(true)}
+            className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg border border-rose-400 shadow-md flex items-center gap-1.5 transition-transform active:scale-95 shrink-0"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            Inspect & Sign Off Clearance
+          </button>
+        </div>
+      )}
+
+      {/* Header & Filter Controls */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
+              <Activity className="w-5 h-5 text-sky-400" />
+              Handling Events & Quality Quarantine Register
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Deterministic classifications, shock transients, and electro-mechanical limit switch records.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-400">Total Events: {handlingMonitorEvents.length}</span>
+          </div>
+        </div>
+
+        {/* Filter bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setFilter('ALL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                filter === 'ALL' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              All Events ({handlingMonitorEvents.length})
+            </button>
+            <button
+              onClick={() => setFilter('QUARANTINED')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                filter === 'QUARANTINED' ? 'bg-rose-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Quarantine / Breaches
+            </button>
+            <button
+              onClick={() => setFilter('CRITICAL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                filter === 'CRITICAL' ? 'bg-amber-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Critical Only
+            </button>
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search component or event ID..."
+              className="w-full pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-sky-500"
+            />
+          </div>
+        </div>
+
+        {/* Events Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-800 text-[11px] text-slate-400 uppercase tracking-wider font-semibold">
+                <th className="py-2.5 px-3">Event ID</th>
+                <th className="py-2.5 px-3">Timestamp</th>
+                <th className="py-2.5 px-3">Component / Part</th>
+                <th className="py-2.5 px-3">Classification</th>
+                <th className="py-2.5 px-3 text-right">Peak G</th>
+                <th className="py-2.5 px-3 text-right">Jerk (G/s)</th>
+                <th className="py-2.5 px-3">Switch Status</th>
+                <th className="py-2.5 px-3">Resolution</th>
+                <th className="py-2.5 px-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 font-mono">
+              {filteredEvents.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-slate-500 font-sans">
+                    No events match the selected filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredEvents.map((evt: HandlingMonitorEvent) => (
+                  <tr key={evt.id} className="hover:bg-slate-850/50 transition-colors">
+                    <td className="py-2.5 px-3 text-sky-400 font-bold">{evt.id}</td>
+                    <td className="py-2.5 px-3 text-slate-400 text-[11px]">
+                      {new Date(evt.timestamp).toLocaleTimeString()}
+                    </td>
+                    <td className="py-2.5 px-3 font-sans">
+                      <div className="font-mono text-slate-200 font-semibold">{evt.componentId}</div>
+                      <div className="text-[11px] text-slate-400">{evt.partNumber}</div>
+                    </td>
+                    <td className="py-2.5 px-3 font-sans">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                        evt.classification === 'IMPACT' || evt.riskLevel === 'CRITICAL'
+                          ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                          : evt.classification === 'REPEATED_ROUGH_HANDLING'
+                          ? 'bg-amber-950 text-amber-300 border border-amber-800'
+                          : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                      }`}>
+                        {evt.classification}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-bold text-slate-200">
+                      {evt.peakG.toFixed(2)}G
+                    </td>
+                    <td className="py-2.5 px-3 text-right text-slate-300">
+                      {evt.peakJerk.toFixed(1)}
+                    </td>
+                    <td className="py-2.5 px-3 font-sans">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                        evt.verificationStatus === 'VERIFIED'
+                          ? 'text-emerald-400 bg-emerald-950/60'
+                          : evt.verificationStatus === 'FAULT'
+                          ? 'text-rose-400 bg-rose-950/60'
+                          : 'text-amber-400 bg-amber-950/60'
+                      }`}>
+                        {evt.verificationStatus}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-3 font-sans">
+                      {evt.clearedBy ? (
+                        <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-mono">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Cleared ({evt.clearedBy})</span>
+                        </div>
+                      ) : evt.riskLevel === 'CRITICAL' ? (
+                        <span className="text-[11px] text-rose-400 font-bold font-mono">
+                          QUARANTINED
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 font-mono">Routine Pass</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-sans">
+                      <button
+                        onClick={() => setSelectedEvent(evt)}
+                        className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded border border-slate-700 inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Eye className="w-3 h-3 text-sky-400" />
+                        Details
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Modals */}
+      <EventDetailModal 
+        event={selectedEvent}
+        onClose={() => setSelectedEvent(null)}
+      />
+
+      <InspectorClearanceModal 
+        isOpen={showClearanceModal}
+        onClose={() => setShowClearanceModal(false)}
+      />
+    </div>
+  );
+};

@@ -1,9 +1,10 @@
 {
-  "model_version": "d2_rf_v1.1.0",
-  "sha256": "ea9f274821c6d115f9ad860c07ef4bb9019b49f79beef25a4d9def1b486c9985",
+  "model_version": "d2_rf_v2.0.0",
+  "sha256": "967cacbef29a227f9c5c1ac2d5ecdbebb39a1dbfea9faf02016da461a3b8073b",
+  "sklearn_version": "1.2.1",
   "classes": [
-    "NORMAL_HANDLING",
     "IMPACT",
+    "NORMAL_HANDLING",
     "REPEATED_ROUGH_HANDLING"
   ],
   "feature_names": [
@@ -13,5 +14,7 @@
     "pulse_duration_sec",
     "peak_count",
     "orientation_change_deg"
-  ]
+  ],
+  "sample_rate_hz": 400.0,
+  "window_samples": 800
 }

@@ -130,32 +130,44 @@ class PurePythonAerospaceHandler(http.server.BaseHTTPRequestHandler):
             )
             return self._send_json(200, res.dict() if hasattr(res, 'dict') else res.model_dump())
 
-        # 2. Telemetry Physics & Shock Analysis Endpoint
+        # 2. D2 400 Hz Event Window ML Inference Endpoint
+        if path == "/api/d2/inference" or path == "/api/ml/infer":
+            raw_samples = payload.get("samples") or payload.get("raw_samples") or []
+            is_clipped = bool(payload.get("is_clipped", False))
+            is_low_rate = bool(payload.get("is_low_rate", False))
+            missing_history = bool(payload.get("missing_history", False))
+            uncertain_id = bool(payload.get("uncertain_id", False))
+            
+            try:
+                from python.handling_ai_engine import evaluate_window_event
+                result = evaluate_window_event(
+                    raw_window=raw_samples,
+                    is_clipped=is_clipped,
+                    is_low_rate=is_low_rate,
+                    missing_history=missing_history,
+                    uncertain_id=uncertain_id
+                )
+                return self._send_json(200, result)
+            except Exception as e:
+                return self._send_json(400, {
+                    "error": str(e),
+                    "classification": "REVIEW_REQUIRED",
+                    "score": None,
+                    "decision": "REVIEW_REQUIRED",
+                    "tray_action": "CLOSED",
+                    "release_gate_action": "CLOSED_BLOCKED"
+                })
+
+        # 3. Telemetry Event Explanation Endpoint (Narration only)
         if path == "/api/explain-event":
             peak_g = float(payload.get("peakG", 1.0))
-            ax = float(payload.get("accelX", 0.0))
-            ay = float(payload.get("accelY", 0.0))
-            az = float(payload.get("accelZ", peak_g))
-            
-            frame = global_handling_ai_engine.compute_frame(ax, ay, az)
-            
-            is_severe = frame.vector_mag_g > 2.5 or frame.jerk_g_per_sec > 12.0
-            is_moderate = frame.vector_mag_g > 1.8 or frame.jerk_g_per_sec > 7.0
-            risk = "CRITICAL" if is_severe else "MODERATE" if is_moderate else "LOW"
-            action = (
-                "Mandatory quarantine and ultrasonic NDT inspection."
-                if is_severe else
-                "Dimensional calibration check recommended."
-                if is_moderate else
-                "Routine transport envelope. Component released."
-            )
-
+            is_severe = peak_g > 2.5
+            action = "Unusual handling detected — inspection required." if is_severe else "Routine transport envelope."
             return self._send_json(200, {
-                "summary": f"Python Physics Engine registered {frame.vector_mag_g:.2f}G peak acceleration shock.",
-                "riskLevel": risk,
-                "potentialDamage": "Risk of micro-fracture or bearing raceway brinelling." if is_severe else "Normal transport vibration.",
-                "recommendedAction": action,
-                "engine": "Python 3.10 Physics Engine",
+                "summary": f"Event recorded: {peak_g:.2f}G peak dynamic acceleration.",
+                "riskLevel": "CRITICAL" if is_severe else "LOW",
+                "explanation": action,
+                "engine": "D2 ML Handling Inference Engine",
                 "timestamp": datetime.now(timezone.utc).isoformat() + "Z"
             })
 

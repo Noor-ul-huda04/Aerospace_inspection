@@ -469,7 +469,7 @@ export const HandlingMonitorView: React.FC = () => {
       // Actuate gate open and tray closed
       await handleManualActuateGate(true);
       await handleManualActuateTray(false);
-      resetConveyor();
+      resetConveyor?.();
       setActiveStepIndex(9); // CLEAR step
       setInspectionClearedNotice(true);
       setTimeout(() => setInspectionClearedNotice(false), 4000);
@@ -1374,7 +1374,7 @@ export const HandlingMonitorView: React.FC = () => {
               </div>
             ) : (
               <button
-                onClick={() => setConveyorRunning(!conveyorRunning)}
+                onClick={() => setConveyorRunning?.(!conveyorRunning)}
                 disabled={emergencyStopped}
                 className="w-full py-2 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer transition disabled:opacity-50"
               >

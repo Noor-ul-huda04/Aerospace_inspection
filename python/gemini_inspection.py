@@ -107,7 +107,6 @@ def run_inspection(payload):
         )
 
     prompt = f"""You are a quality inspection AI assistant for the D2 Aerospace Component Handling Inspection demonstration rig.
-(Demonstration rig. Not a certified aerospace or airworthiness system.)
 Analyze this photo of component:
 - Part Number: {part_number}
 - Component: {part_name}
