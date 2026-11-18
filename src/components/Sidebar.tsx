@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAerospace, NavigationTab } from '../context/AerospaceContext';
 import { ApertureLogo } from './ApertureLogo';
-import { 
+import {
   Activity,
   Boxes,
   ClipboardList,
@@ -9,74 +9,109 @@ import {
   ChevronLeft,
   ChevronRight,
   Settings,
-  Radio,
   Lock,
-  Cpu
 } from 'lucide-react';
-import { HardwareHubModal } from './HardwareHubModal';
 
 export const Sidebar: React.FC = () => {
-  const { 
-    activeTab, 
-    setActiveTab, 
+  const {
+    activeTab,
+    setActiveTab,
     quarantineLatched,
     handlingMonitorEvents,
     currentUserRole,
     components,
     emergencyStopped,
-    stationState
+    stationState,
+    operatingMode,
+    isLiveConnected,
   } = useAerospace();
 
   const [isCollapsed, setIsCollapsed] = useState(false);
-  const [showHardwareModal, setShowHardwareModal] = useState(false);
 
-  const pendingQuarantines = quarantineLatched ? 1 : handlingMonitorEvents.filter((e: any) => e.riskLevel === 'CRITICAL' && !e.clearedBy).length;
+  const pendingQuarantines = quarantineLatched
+    ? 1
+    : handlingMonitorEvents.filter((e) => e.riskLevel === 'CRITICAL' && !e.clearedBy).length;
 
-  const navItems = [
-    { 
-      id: 'station' as NavigationTab, 
-      label: 'Station (Live Rig)', 
+  const getStationBadge = () => {
+    if (emergencyStopped) {
+      return {
+        text: 'E-STOP',
+        color: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
+      };
+    }
+    if (stationState === 'QUARANTINED' || quarantineLatched) {
+      return {
+        text: 'LOCK',
+        color: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
+      };
+    }
+    if (operatingMode === 'demo') {
+      return {
+        text: 'DEMO',
+        color: 'bg-sky-100 text-sky-800 border border-sky-300 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800',
+      };
+    }
+    if (isLiveConnected) {
+      return {
+        text: 'LIVE',
+        color: 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800',
+      };
+    }
+    return {
+      text: 'OFFLINE',
+      color: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
+    };
+  };
+
+  const stationBadge = getStationBadge();
+
+  const navItems: Array<{
+    id: NavigationTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: string | number;
+    badgeColor?: string;
+  }> = [
+    {
+      id: 'station',
+      label: operatingMode === 'demo' ? 'Station (Demo Rig)' : 'Station (Live Hardware)',
       icon: Activity,
-      badge: emergencyStopped ? 'E-STOP' : stationState === 'QUARANTINED' ? 'LOCK' : 'LIVE',
-      badgeColor: emergencyStopped 
-        ? 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800' 
-        : quarantineLatched
-        ? 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
-        : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
+      badge: stationBadge.text,
+      badgeColor: stationBadge.color,
     },
-    { 
-      id: 'components' as NavigationTab, 
-      label: 'Components', 
+    {
+      id: 'components',
+      label: 'Components',
       icon: Boxes,
       badge: components.length,
-      badgeColor: 'bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700'
+      badgeColor: 'bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
     },
-    { 
-      id: 'events_quarantine' as NavigationTab, 
-      label: 'Events & Quarantine', 
+    {
+      id: 'events_quarantine',
+      label: 'Events & Quarantine',
       icon: Lock,
       badge: pendingQuarantines > 0 ? pendingQuarantines : undefined,
-      badgeColor: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
+      badgeColor: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
     },
-    { 
-      id: 'work_orders' as NavigationTab, 
-      label: 'Work Orders', 
-      icon: ClipboardList 
+    {
+      id: 'work_orders',
+      label: 'Work Orders',
+      icon: ClipboardList,
     },
-    { 
-      id: 'reports' as NavigationTab, 
-      label: 'Audit & Reports', 
-      icon: FileCheck2 
+    {
+      id: 'reports',
+      label: 'Audit & Reports',
+      icon: FileCheck2,
     },
-    { 
-      id: 'settings' as NavigationTab, 
-      label: 'Settings & Rig', 
-      icon: Settings 
+    {
+      id: 'settings',
+      label: 'Settings & Thresholds',
+      icon: Settings,
     },
   ];
 
   return (
-    <aside 
+    <aside
       className={`h-screen sticky top-0 bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800/80 flex flex-col transition-all duration-300 z-30 select-none ${
         isCollapsed ? 'w-20' : 'w-64'
       }`}
@@ -87,47 +122,51 @@ export const Sidebar: React.FC = () => {
           <ApertureLogo showText={!isCollapsed} className="w-8 h-8" />
         </div>
 
-        <button 
+        <button
           onClick={() => setIsCollapsed(!isCollapsed)}
           className="p-1 rounded text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
-          title={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
           {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
         </button>
       </div>
 
-      {/* Navigation List - 6 Streamlined Tabs */}
+      {/* Navigation List */}
       <div className="flex-1 overflow-y-auto py-4 px-2 space-y-1">
         {navItems.map((item) => {
           const Icon = item.icon;
-          // Match tab directly or through alias
-          const isActive = activeTab === item.id || 
-            (item.id === 'station' && (activeTab === 'dashboard' || activeTab === 'handling_monitor')) ||
-            (item.id === 'events_quarantine' && (activeTab === 'quality_review' || activeTab === 'alerts')) ||
-            (item.id === 'reports' && activeTab === 'audit_reports');
+          const isActive = activeTab === item.id;
 
           return (
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all group cursor-pointer ${
-                isActive 
-                  ? 'bg-sky-100/80 text-sky-950 border border-sky-300 dark:bg-sky-950/70 dark:text-sky-300 dark:border-sky-800 font-bold shadow-xs' 
+                isActive
+                  ? 'bg-sky-600 text-white border border-sky-600 font-bold shadow-xs'
                   : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900/60'
               }`}
               title={isCollapsed ? item.label : undefined}
             >
-              <Icon className={`w-4 h-4 shrink-0 transition-colors ${
-                isActive ? 'text-sky-700 dark:text-sky-400' : 'text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-300'
-              }`} />
-              
+              <Icon
+                className={`w-4 h-4 shrink-0 transition-colors ${
+                  isActive ? 'text-white' : 'text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-300'
+                }`}
+              />
+
               {!isCollapsed && (
-                <div className="flex-1 flex items-center justify-between truncate">
-                  <span className={`truncate ${isActive ? 'text-sky-950 dark:text-sky-200 font-bold' : 'text-slate-800 dark:text-slate-300'}`}>
+                <div className="flex-1 flex items-center justify-between gap-2 truncate">
+                  <span className={`truncate ${isActive ? 'text-white font-bold' : 'text-slate-800 dark:text-slate-300'}`}>
                     {item.label}
                   </span>
                   {item.badge !== undefined && (
-                    <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold ${item.badgeColor || 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'}`}>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold shrink-0 ${
+                        isActive
+                          ? 'bg-white/20 text-white border border-white/30'
+                          : item.badgeColor || 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   )}
@@ -136,25 +175,6 @@ export const Sidebar: React.FC = () => {
             </button>
           );
         })}
-      </div>
-
-      {/* Hardware Hub Quick Diagnostic Link */}
-      <div className="px-2 pb-2">
-        <button
-          onClick={() => setShowHardwareModal(true)}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[11px] font-medium transition text-emerald-800 dark:text-emerald-400 hover:bg-emerald-100/60 dark:hover:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-500/20 cursor-pointer"
-          title="Hardware Hub & Test Rig"
-        >
-          <Radio className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-          {!isCollapsed && (
-            <div className="flex-1 flex items-center justify-between">
-              <span className="text-emerald-900 dark:text-emerald-300 font-semibold">Hardware Diagnostic</span>
-              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800 font-bold">
-                217030
-              </span>
-            </div>
-          )}
-        </button>
       </div>
 
       {/* Role Indicator Footer */}
@@ -166,8 +186,8 @@ export const Sidebar: React.FC = () => {
               <span className="text-sky-600 dark:text-sky-400 font-bold font-mono">{currentUserRole}</span>
             </div>
             <div className="text-[10px] text-slate-500">
-              {currentUserRole === 'Quality Inspector' 
-                ? 'Authorized for AS9100 QA sign-off' 
+              {currentUserRole === 'Quality Inspector'
+                ? 'Authorized for AS9100 QA sign-off'
                 : currentUserRole === 'Operator'
                 ? 'Authorized for release requests'
                 : 'Full station configuration access'}
@@ -179,12 +199,6 @@ export const Sidebar: React.FC = () => {
           </div>
         )}
       </div>
-
-      <HardwareHubModal
-        isOpen={showHardwareModal}
-        onClose={() => setShowHardwareModal(false)}
-        initialTab="status"
-      />
     </aside>
   );
 };

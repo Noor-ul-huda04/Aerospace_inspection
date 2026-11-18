@@ -197,13 +197,17 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
       headers: {
         'Accept': 'application/json',
       },
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {
       return res.status(response.status).json({
         success: false,
+        gateway_connected: false,
         error: `Upstream gateway error: ${response.status} ${response.statusText}`,
         method_used: 'GET',
+        devices: [],
+        mode: 'live',
       });
     }
 
@@ -214,24 +218,32 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
     } catch {
       return res.status(502).json({
         success: false,
+        gateway_connected: false,
         error: 'Upstream gateway returned non-JSON response',
         method_used: 'GET',
+        devices: [],
         mode: 'live',
       });
     }
     const objs = payload?.data?.data?.obj || [];
-    const gmac = payload?.data?.data?.gmac || '304A2657BF44';
+    const gmac = payload?.data?.data?.gmac || null;
     const receivedAt = payload?.data?.received_at || new Date().toISOString();
 
-    // Parse and summarize unique BLE beacon devices
+    // Parse and summarize unique BLE beacon devices strictly from genuine packet fields
     const deviceMap = new Map<string, any>();
     for (const item of objs) {
       const dmac = item.dmac;
       if (!dmac) continue;
 
+      const rawAx = item.x0 ?? item.acc_x ?? item.accX ?? item.accel_x;
+      const rawAy = item.y0 ?? item.acc_y ?? item.accY ?? item.accel_y;
+      const rawAz = item.z0 ?? item.acc_z ?? item.accZ ?? item.accel_z;
+      const hasAccel = rawAx !== undefined && rawAy !== undefined && rawAz !== undefined;
+      const normalizeG = (val: number) => (Math.abs(val) > 20 ? Number((val / 1000).toFixed(4)) : Number(val));
+
       if (!deviceMap.has(dmac)) {
         const vbatt = item.vbatt;
-        const battPct = vbatt ? Math.min(100, Math.max(0, Math.round(((vbatt - 2600) / 450) * 100))) : undefined;
+        const battPct = vbatt !== undefined ? Math.min(100, Math.max(0, Math.round(((vbatt - 2600) / 450) * 100))) : undefined;
         deviceMap.set(dmac, {
           dmac,
           first_type: item.type,
@@ -246,7 +258,11 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
           uuid: item.uuid,
           major_id: item.majorID,
           minor_id: item.minorID,
-          is_kkm: dmac.startsWith('BC5729') || (item.uuid && item.uuid.includes('6B6B6D')),
+          is_kkm: dmac.startsWith('BC5729') || (item.uuid && String(item.uuid).toUpperCase().includes('6B6B6D')),
+          has_accel: hasAccel,
+          accel_x: hasAccel ? normalizeG(Number(rawAx)) : undefined,
+          accel_y: hasAccel ? normalizeG(Number(rawAy)) : undefined,
+          accel_z: hasAccel ? normalizeG(Number(rawAz)) : undefined,
           packet_count: 1,
         });
       } else {
@@ -254,6 +270,7 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
         dev.packet_count++;
         if (!dev.types.includes(item.type)) dev.types.push(item.type);
         if (item.rssi !== undefined) dev.rssi = item.rssi;
+        if (item.time !== undefined) dev.last_time = item.time;
         if (item.vbatt !== undefined) {
           dev.vbatt_mv = item.vbatt;
           dev.battery_pct = Math.min(100, Math.max(0, Math.round(((item.vbatt - 2600) / 450) * 100)));
@@ -263,6 +280,12 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
           dev.uuid = item.uuid;
           dev.major_id = item.majorID;
           dev.minor_id = item.minorID;
+        }
+        if (hasAccel) {
+          dev.has_accel = true;
+          dev.accel_x = normalizeG(Number(rawAx));
+          dev.accel_y = normalizeG(Number(rawAy));
+          dev.accel_z = normalizeG(Number(rawAz));
         }
       }
     }
@@ -276,6 +299,7 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
 
     res.json({
       success: true,
+      gateway_connected: true,
       source: 'Aperture Venture Studio Gateway (Live Mode)',
       method_used: 'GET',
       upstream_url: upstreamUrl,
@@ -284,16 +308,19 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
       total_packets: objs.length,
       unique_devices_count: parsedDevices.length,
       kkm_sensor_count: parsedDevices.filter(d => d.is_kkm).length,
+      has_accel_stream: parsedDevices.some(d => d.has_accel),
       devices: parsedDevices,
-      raw: payload,
       mode: 'live',
     });
   } catch (err: any) {
     console.error('Failed to fetch latest BLE telemetry via GET:', err);
-    res.status(500).json({
+    res.status(502).json({
       success: false,
+      gateway_connected: false,
       error: err.message || 'Failed to fetch latest BLE telemetry',
       method_used: 'GET',
+      devices: [],
+      mode: 'live',
     });
   }
 });
@@ -410,6 +437,45 @@ app.get('/api/gateway/status', async (req, res) => {
 });
 
 let currentOperatingMode: 'demo' | 'live' = 'demo';
+let liveControllerState: {
+  connected: boolean;
+  lastHeartbeatMs: number;
+  controllerId: string | null;
+  ipAddress: string | null;
+  firmwareVersion: string | null;
+  physicalEstopActive: boolean;
+  servoTrayState: 'OPEN' | 'CLOSED';
+  servoGateState: 'OPEN' | 'CLOSED';
+} = {
+  connected: false,
+  lastHeartbeatMs: 0,
+  controllerId: null,
+  ipAddress: null,
+  firmwareVersion: null,
+  physicalEstopActive: false,
+  servoTrayState: 'CLOSED',
+  servoGateState: 'CLOSED',
+};
+
+function isLiveControllerConnected(): boolean {
+  return liveControllerState.connected && Date.now() - liveControllerState.lastHeartbeatMs < 15000;
+}
+
+// Endpoint for genuine physical ESP32 hardware controller heartbeats
+app.post('/api/station/controller/heartbeat', (req, res) => {
+  const { controller_id, ip_address, firmware_version, physical_estop_active, servo_tray_state, servo_gate_state } = req.body || {};
+  liveControllerState = {
+    connected: true,
+    lastHeartbeatMs: Date.now(),
+    controllerId: controller_id || 'ESP32-LIVE',
+    ipAddress: ip_address || req.ip || null,
+    firmwareVersion: firmware_version || null,
+    physicalEstopActive: Boolean(physical_estop_active),
+    servoTrayState: servo_tray_state === 'OPEN' ? 'OPEN' : 'CLOSED',
+    servoGateState: servo_gate_state === 'OPEN' ? 'OPEN' : 'CLOSED',
+  };
+  res.json({ status: 'SUCCESS', connected: true, received_at: new Date().toISOString() });
+});
 
 // Query operating mode (demo vs live)
 app.get('/api/hardware/mode', (req, res) => {
@@ -438,32 +504,150 @@ app.post('/api/hardware/mode', async (req, res) => {
   });
 });
 
-// Hardware Bill of Materials (BOM) & Prototype Compatibility from Document D2
-app.get('/api/hardware/bom', async (req, res) => {
-  const result = await callPythonBridge('get_hardware_bom');
-  res.json(result);
-});
+async function handleGetStationStatus(req: express.Request, res: express.Response) {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
 
-// Live physical demonstration station status (ESP32, Servos, Switches, Pipeline)
-app.get('/api/hardware/station', async (req, res) => {
-  const result = await callPythonBridge('get_station_hardware_status');
-  res.json(result);
-});
+  if (requestedMode === 'demo') {
+    const result = await callPythonBridge('get_station_hardware_status');
+    return res.json(result);
+  }
+
+  // LIVE MODE: strictly genuine connected hardware & API checks (zero simulation data)
+  let gatewayConnected = false;
+  let gatewayMac: string | null = null;
+  let receivedAt: string | null = null;
+  let gatewayError: string | null = null;
+  let liveDevices: any[] = [];
+
+  if (latestGatewayCache && Date.now() - latestGatewayCache.timestamp < 6000) {
+    gatewayConnected = true;
+    gatewayMac = latestGatewayCache.data?.data?.data?.gmac || null;
+    receivedAt = latestGatewayCache.data?.data?.received_at || new Date(latestGatewayCache.timestamp).toISOString();
+    liveDevices = latestGatewayCache.devices || [];
+  } else {
+    try {
+      const response = await fetch(`${APERTURE_GATEWAY_BASE}/latest`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (response.ok) {
+        const payload = await response.json();
+        const objs = payload?.data?.data?.obj || [];
+        gatewayConnected = true;
+        gatewayMac = payload?.data?.data?.gmac || null;
+        receivedAt = payload?.data?.received_at || new Date().toISOString();
+        const deviceMap = new Map<string, any>();
+        for (const item of objs) {
+          if (!item?.dmac) continue;
+          const rawAx = item.x0 ?? item.acc_x ?? item.accX ?? item.accel_x;
+          const rawAy = item.y0 ?? item.acc_y ?? item.accY ?? item.accel_y;
+          const rawAz = item.z0 ?? item.acc_z ?? item.accZ ?? item.accel_z;
+          const hasAccel = rawAx !== undefined && rawAy !== undefined && rawAz !== undefined;
+          const normalizeG = (val: number) => (Math.abs(val) > 20 ? Number((val / 1000).toFixed(4)) : Number(val));
+          if (!deviceMap.has(item.dmac)) {
+            const battPct = item.vbatt !== undefined ? Math.min(100, Math.max(0, Math.round(((item.vbatt - 2600) / 450) * 100))) : undefined;
+            deviceMap.set(item.dmac, {
+              dmac: item.dmac,
+              rssi: item.rssi,
+              battery_pct: battPct,
+              temp_c: item.temp,
+              last_time: item.time,
+              is_kkm: item.dmac.startsWith('BC5729') || (item.uuid && String(item.uuid).toUpperCase().includes('6B6B6D')),
+              has_accel: hasAccel,
+              accel_x: hasAccel ? normalizeG(Number(rawAx)) : undefined,
+              accel_y: hasAccel ? normalizeG(Number(rawAy)) : undefined,
+              accel_z: hasAccel ? normalizeG(Number(rawAz)) : undefined,
+            });
+          } else if (hasAccel) {
+            const dev = deviceMap.get(item.dmac);
+            dev.has_accel = true;
+            dev.accel_x = normalizeG(Number(rawAx));
+            dev.accel_y = normalizeG(Number(rawAy));
+            dev.accel_z = normalizeG(Number(rawAz));
+          }
+        }
+        liveDevices = Array.from(deviceMap.values());
+        latestGatewayCache = { timestamp: Date.now(), data: payload, devices: liveDevices };
+      } else {
+        gatewayError = `Gateway HTTP ${response.status}`;
+      }
+    } catch (err: any) {
+      gatewayError = err?.message || 'Live gateway API unreachable';
+    }
+  }
+
+  const controllerConnected = isLiveControllerConnected();
+  const dbMetrics = await getDatabaseMetrics();
+  const accelDevice = liveDevices.find((d) => d.has_accel) || null;
+
+  return res.json({
+    status: 'SUCCESS',
+    mode: 'live',
+    station: {
+      mode: 'live',
+      station_state: controllerConnected
+        ? (liveControllerState.physicalEstopActive ? 'E_STOP' : 'MONITORING')
+        : (gatewayConnected ? 'MONITORING' : 'FAULT'),
+      gateway_connected: gatewayConnected,
+      gateway_status: gatewayConnected ? 'ONLINE' : 'DISCONNECTED',
+      gateway_mac: gatewayMac,
+      gateway_error: gatewayError,
+      received_at: receivedAt,
+      database_connected: Boolean(dbMetrics?.connected),
+      active_devices_count: liveDevices.length,
+      kkm_sensor_count: liveDevices.filter((d) => d.is_kkm).length,
+      has_accel_stream: Boolean(accelDevice),
+      beacon: accelDevice,
+      controller: {
+        connected: controllerConnected,
+        controller_id: controllerConnected ? liveControllerState.controllerId : null,
+        firmware_version: controllerConnected ? liveControllerState.firmwareVersion : null,
+        ip_address: controllerConnected ? liveControllerState.ipAddress : null,
+        physical_estop_active: controllerConnected ? liveControllerState.physicalEstopActive : false,
+        servo_tray: {
+          commanded_state: controllerConnected ? liveControllerState.servoTrayState : 'CLOSED',
+          verification_status: controllerConnected ? 'VERIFIED' : 'UNVERIFIED',
+        },
+        servo_gate: {
+          commanded_state: controllerConnected ? liveControllerState.servoGateState : 'CLOSED',
+          verification_status: controllerConnected ? 'VERIFIED' : 'UNVERIFIED',
+        },
+      },
+    },
+  });
+}
+
+// Live physical demonstration station status
+app.get('/api/hardware/station', handleGetStationStatus);
 
 // Alias for station status
-app.get('/api/station/status', async (req, res) => {
-  const result = await callPythonBridge('get_station_hardware_status');
-  res.json(result);
-});
+app.get('/api/station/status', handleGetStationStatus);
 
-// ESP32 local controller commands (OPEN_TRAY, CLOSE_TRAY, OPEN_GATE, CLOSE_GATE, LOCK_SAFE, HEARTBEAT, RESET)
+// ESP32 local controller commands
 app.post('/api/station/controller/command', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live' && !isLiveControllerConnected()) {
+    return res.status(503).json({
+      status: 'ERROR',
+      success: false,
+      error: 'No physical ESP32 controller connected in Live Mode.',
+    });
+  }
   const result = await callPythonBridge('esp32_command', req.body);
   res.json(result);
 });
 
-// Physical Emergency Stop toggle (mirrors physical latching button on rig)
+// Physical Emergency Stop toggle
 app.post('/api/station/estop/physical', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live' && !isLiveControllerConnected()) {
+    return res.status(503).json({
+      status: 'ERROR',
+      success: false,
+      error: 'No physical ESP32 controller connected in Live Mode.',
+    });
+  }
   const result = await callPythonBridge('trigger_physical_estop', req.body);
   res.json(result);
 });
@@ -476,12 +660,24 @@ app.post('/api/station/quarantine/clear', async (req, res) => {
 
 // Operator Release Request
 app.post('/api/station/release/request', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live' && !isLiveControllerConnected()) {
+    return res.status(503).json({
+      status: 'ERROR',
+      success: false,
+      error: 'Release blocked: No physical ESP32 controller connected in Live Mode.',
+    });
+  }
   const result = await callPythonBridge('request_release', req.body);
   res.json(result);
 });
 
 // First-class Beacon Mapping endpoints
 app.get('/api/station/beacons/mappings', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
+  if (requestedMode === 'live') {
+    return res.json({ status: 'SUCCESS', mode: 'live', mappings: [] });
+  }
   const result = await callPythonBridge('get_beacon_mappings');
   res.json(result);
 });
@@ -496,8 +692,14 @@ app.post('/api/station/beacons/unassign', async (req, res) => {
   res.json(result);
 });
 
-// Simulator scenario controls: NORMAL, ABNORMAL_SHOCK, ROUGH_HANDLING, CLIPPED_SAMPLE, STALE_DATA
+// Simulator scenario controls (Demo Mode only)
 app.post('/api/simulation/control', async (req, res) => {
+  if (currentOperatingMode === 'live') {
+    return res.status(400).json({
+      status: 'ERROR',
+      error: 'Simulation fault injection is disabled in Live Mode.',
+    });
+  }
   const result = await callPythonBridge('simulation_control', req.body);
   res.json(result);
 });
@@ -517,63 +719,76 @@ app.post('/api/handling/infer', async (req, res) => {
 // -----------------------------------------------------------------------------
 
 app.get('/api/devices', async (req, res) => {
-  try {
-    const requestedMode = (req.query.mode as string) || currentOperatingMode;
-    if (requestedMode === 'live') {
-      if (!latestGatewayCache || Date.now() - latestGatewayCache.timestamp > 15000) {
-        try {
-          const upstreamUrl = `${APERTURE_GATEWAY_BASE}/latest`;
-          const response = await fetch(upstreamUrl, { method: 'GET', headers: { 'Accept': 'application/json' } });
-          if (response.ok) {
-            const payload = await response.json();
-            const objs = payload?.data?.data?.obj || [];
-            const deviceMap = new Map<string, any>();
-            for (const item of objs) {
-              const dmac = item.dmac;
-              if (!dmac) continue;
-              if (!deviceMap.has(dmac)) {
-                const vbatt = item.vbatt;
-                const battPct = vbatt ? Math.min(100, Math.max(0, Math.round(((vbatt - 2600) / 450) * 100))) : undefined;
-                deviceMap.set(dmac, {
-                  dmac,
-                  rssi: item.rssi,
-                  vbatt_mv: vbatt,
-                  battery_pct: battPct,
-                  temp_c: item.temp,
-                  uuid: item.uuid,
-                  is_kkm: dmac.startsWith('BC5729') || (item.uuid && item.uuid.includes('6B6B6D')),
-                });
-              }
-            }
-            latestGatewayCache = {
-              timestamp: Date.now(),
-              data: payload,
-              devices: Array.from(deviceMap.values()),
-            };
-          }
-        } catch (e) {
-          // ignore
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
+  if (requestedMode === 'live') {
+    try {
+      if (!latestGatewayCache || Date.now() - latestGatewayCache.timestamp > 8000) {
+        const upstreamUrl = `${APERTURE_GATEWAY_BASE}/latest`;
+        const response = await fetch(upstreamUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!response.ok) {
+          return res.status(response.status).json({
+            status: 'ERROR',
+            connected: false,
+            mode: 'live',
+            devices: [],
+            error: `Upstream gateway returned HTTP ${response.status}`,
+          });
         }
+        const payload = await response.json();
+        const objs = payload?.data?.data?.obj || [];
+        const deviceMap = new Map<string, any>();
+        for (const item of objs) {
+          const dmac = item.dmac;
+          if (!dmac) continue;
+          if (!deviceMap.has(dmac)) {
+            const vbatt = item.vbatt;
+            const battPct = vbatt !== undefined ? Math.min(100, Math.max(0, Math.round(((vbatt - 2600) / 450) * 100))) : undefined;
+            deviceMap.set(dmac, {
+              dmac,
+              rssi: item.rssi,
+              vbatt_mv: vbatt,
+              battery_pct: battPct,
+              temp_c: item.temp,
+              uuid: item.uuid,
+              is_kkm: dmac.startsWith('BC5729') || (item.uuid && String(item.uuid).toUpperCase().includes('6B6B6D')),
+            });
+          }
+        }
+        latestGatewayCache = {
+          timestamp: Date.now(),
+          data: payload,
+          devices: Array.from(deviceMap.values()),
+        };
       }
 
-      if (latestGatewayCache && latestGatewayCache.devices) {
-        const liveDevices = latestGatewayCache.devices.map(d => ({
-          mac: d.dmac,
-          component_id: `LIVE-${d.dmac.slice(-6)}`,
-          component_name: d.is_kkm ? `KKM S5 Sensor (${d.dmac})` : `BLE Device (${d.dmac})`,
-          battery_pct: d.battery_pct ?? 85,
-          rssi: d.rssi ?? -70,
-          status: 'ONLINE',
-          firmware: 'Live-Aperture-v1.0',
-          is_cloud_sql: false,
-          is_live_aperture: true,
-          temp_c: d.temp_c,
-          uuid: d.uuid,
-        }));
-        return res.json({ status: 'SUCCESS', mode: 'live', devices: liveDevices });
-      }
+      const liveDevices = (latestGatewayCache?.devices || []).map((d) => ({
+        mac: d.dmac,
+        component_id: null,
+        component_name: d.is_kkm ? `KKM BLE Sensor (${d.dmac})` : `BLE Device (${d.dmac})`,
+        battery_pct: d.battery_pct ?? null,
+        rssi: d.rssi ?? null,
+        status: 'ONLINE',
+        is_live_aperture: true,
+        temp_c: d.temp_c ?? null,
+        uuid: d.uuid ?? null,
+      }));
+      return res.json({ status: 'SUCCESS', connected: true, mode: 'live', devices: liveDevices });
+    } catch (err: any) {
+      return res.status(502).json({
+        status: 'ERROR',
+        connected: false,
+        mode: 'live',
+        devices: [],
+        error: err?.message || 'Live gateway API unreachable',
+      });
     }
+  }
 
+  try {
     const beaconsList = await dbGetBeacons();
     if (beaconsList && beaconsList.length > 0) {
       const devices = beaconsList.map((b) => ({
@@ -596,8 +811,18 @@ app.get('/api/devices', async (req, res) => {
 });
 
 app.get('/api/devices/:mac/telemetry', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   try {
     const telem = await dbGetLatestTelemetry(req.params.mac, 60);
+    if (requestedMode === 'live') {
+      return res.json({
+        status: 'SUCCESS',
+        mode: 'live',
+        beacon_mac: req.params.mac,
+        count: telem?.length || 0,
+        telemetry: (telem || []).reverse(),
+      });
+    }
     if (telem && telem.length > 0) {
       return res.json({
         status: 'SUCCESS',
@@ -607,6 +832,9 @@ app.get('/api/devices/:mac/telemetry', async (req, res) => {
       });
     }
   } catch (err) {
+    if (requestedMode === 'live') {
+      return res.status(502).json({ status: 'ERROR', mode: 'live', telemetry: [], error: 'Database unavailable' });
+    }
     console.warn('Fallback to bridge for /api/devices/:mac/telemetry:', err);
   }
   const result = await callPythonBridge('get_device_telemetry', { mac: req.params.mac });
@@ -614,12 +842,19 @@ app.get('/api/devices/:mac/telemetry', async (req, res) => {
 });
 
 app.get('/api/components', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   try {
     const comps = await dbGetComponents();
+    if (requestedMode === 'live') {
+      return res.json({ status: 'SUCCESS', mode: 'live', data: comps || [] });
+    }
     if (comps && comps.length > 0) {
       return res.json({ status: 'SUCCESS', data: comps });
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (requestedMode === 'live') {
+      return res.status(503).json({ status: 'ERROR', mode: 'live', data: [], error: err?.message || 'Database unavailable' });
+    }
     console.warn('Fallback to bridge for /api/components:', err);
   }
   const result = await callPythonBridge('get_components');
@@ -863,12 +1098,19 @@ app.post('/api/inspections/disposition', async (req, res) => {
 });
 
 app.get('/api/inspections', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   try {
     const reviews = await dbGetInspectionReviews(50);
+    if (requestedMode === 'live') {
+      return res.json({ status: 'SUCCESS', mode: 'live', inspections: reviews || [] });
+    }
     if (reviews && reviews.length > 0) {
       return res.json({ status: 'SUCCESS', inspections: reviews });
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (requestedMode === 'live') {
+      return res.status(503).json({ status: 'ERROR', mode: 'live', inspections: [], error: err?.message || 'Database unavailable' });
+    }
     console.warn('Fallback to bridge for /api/inspections:', err);
   }
   const result = await callPythonBridge('get_inspections');
@@ -886,17 +1128,28 @@ app.post('/api/safety/tray', async (req, res) => {
 });
 
 app.get('/api/alerts', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
+  if (requestedMode === 'live') {
+    return res.json({ status: 'SUCCESS', mode: 'live', alerts: [] });
+  }
   const result = await callPythonBridge('get_alerts');
   res.json(result);
 });
 
 app.get('/api/events', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   try {
     const logs = await dbGetAuditLogs(100);
+    if (requestedMode === 'live') {
+      return res.json({ status: 'SUCCESS', mode: 'live', events: logs || [] });
+    }
     if (logs && logs.length > 0) {
       return res.json({ status: 'SUCCESS', events: logs });
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (requestedMode === 'live') {
+      return res.status(503).json({ status: 'ERROR', mode: 'live', events: [], error: err?.message || 'Database unavailable' });
+    }
     console.warn('Fallback to bridge for /api/events:', err);
   }
   const result = await callPythonBridge('get_events');
@@ -1045,250 +1298,8 @@ app.get('/api/db/schema', async (req, res) => {
 });
 
 
-// -----------------------------------------------------------------------------
-// Autonomous Ingestion, Rules Engine, PLC Action Simulator & Line Simulator
-// -----------------------------------------------------------------------------
+// Background synthetic line-simulator removed to keep Demo Mode and Live Mode strictly separate.
 
-const SIMULATOR_ENABLED = process.env.SIMULATOR_ENABLED !== 'false';
-
-let globalReadingsStore: any[] = [];
-let globalEventsStore: any[] = [];
-let globalComponentsMap = new Map<string, any>([
-  ['AC:23:3F:00:11:22', { mac: 'AC:23:3F:00:11:22', id: 'COMP-TB88-001', name: 'Turbine Blade #1', station: 'Station 2', process: 'Inspection', status: 'OK', rssiZone: 'Near' }],
-  ['BC:57:29:11:22:33', { mac: 'BC:57:29:11:22:33', id: 'COMP-WS92-002', name: 'Wing Spar Section', station: 'Station 1', process: 'Receiving', status: 'OK', rssiZone: 'Medium' }],
-  ['DD:34:02:06:10:51', { mac: 'DD:34:02:06:10:51', id: 'COMP-FS44-003', name: 'Fuselage Bulkhead', station: 'Station 3', process: 'Packing', status: 'OK', rssiZone: 'Far' }]
-]);
-
-// Thresholds configuration (editable)
-let systemThresholds = {
-  shockThreshold: 2.5,
-  warningThreshold: 1.5,
-  lowBatteryPercent: 20
-};
-
-// Simulated PLC State
-let plcState = {
-  conveyorRunning: true,
-  diverterFired: false,
-  stackLight: 'GREEN', // GREEN, RED
-  buzzerActive: false,
-  lastCommandLog: 'System initialized nominal.',
-  lastResetTime: Date.now()
-};
-
-function sendPlcCommand(action: string, details: string) {
-  const timestamp = new Date().toISOString();
-  let log = '';
-  if (action === 'REJECT') {
-    plcState.conveyorRunning = false;
-    plcState.diverterFired = true;
-    plcState.stackLight = 'RED';
-    plcState.buzzerActive = true;
-    log = `[${timestamp}] [Physical AI Autonomous PLC Controller] Modbus write coil 1 = TRUE (reject part). Pneumatic diverter fired to NG bin. Red stack light ON, buzzer active.`;
-    
-    // Automatic self-clearing reset after 3 seconds (Physical AI autonomous operation)
-    setTimeout(() => {
-      plcState.conveyorRunning = true;
-      plcState.diverterFired = false;
-      plcState.stackLight = 'GREEN';
-      plcState.buzzerActive = false;
-      plcState.lastCommandLog = `[${new Date().toISOString()}] [Physical AI Autonomous PLC Controller] Auto-reset complete: conveyor resumed, green stack light ON, buzzer OFF, diverter retracted (Zero human action required).`;
-    }, 3000);
-  } else {
-    plcState.conveyorRunning = true;
-    plcState.diverterFired = false;
-    plcState.stackLight = 'GREEN';
-    plcState.buzzerActive = false;
-    log = `[${timestamp}] [Physical AI Autonomous PLC Controller] Modbus write coil 0 = TRUE (conveyor nominal run). Green stack light ON.`;
-  }
-  plcState.lastCommandLog = log;
-  globalEventsStore.unshift({
-    timestamp,
-    type: 'PLC_COMMAND',
-    action,
-    details: log
-  });
-  if (globalEventsStore.length > 200) globalEventsStore.pop();
-}
-
-app.post('/ingest', async (req, res) => {
-  try {
-    const rawData = req.body;
-    const readings = Array.isArray(rawData) ? rawData : [rawData];
-    const processedResults = [];
-
-    for (const r of readings) {
-      if (!r.mac) continue;
-      const accX = Number(r.accX ?? 1.0);
-      const accY = Number(r.accY ?? 0.0);
-      const accZ = Number(r.accZ ?? 0.0);
-      const magnitude = Math.sqrt(accX * accX + accY * accY + accZ * accZ);
-      const rssi = Number(r.rssi ?? -65);
-      const battery = Number(r.battery ?? 85);
-      const temp = Number(r.temperature ?? 24.5);
-      const humidity = Number(r.humidity ?? 45.0);
-      const timestamp = r.timestamp || new Date().toISOString();
-
-      let rssiZone = 'Near';
-      if (rssi < -80) rssiZone = 'Far';
-      else if (rssi < -60) rssiZone = 'Medium';
-
-      let componentStatus = 'OK';
-      let eventType = 'NORMAL';
-      if (magnitude > systemThresholds.shockThreshold) {
-        componentStatus = 'NG';
-        eventType = 'SHOCK_NG';
-        sendPlcCommand('REJECT', `Shock magnitude ${magnitude.toFixed(2)}g exceeded threshold ${systemThresholds.shockThreshold}g for MAC ${r.mac}`);
-      } else if (magnitude > systemThresholds.warningThreshold || battery < systemThresholds.lowBatteryPercent) {
-        componentStatus = 'WARNING';
-        eventType = battery < systemThresholds.lowBatteryPercent ? 'LOW_BATTERY' : 'WARNING_SHOCK';
-      }
-
-      const enrichedReading = {
-        mac: r.mac,
-        rssi,
-        battery,
-        temperature: temp,
-        humidity,
-        accX,
-        accY,
-        accZ,
-        magnitude: parseFloat(magnitude.toFixed(2)),
-        rssiZone,
-        timestamp
-      };
-
-      globalReadingsStore.unshift(enrichedReading);
-      if (globalReadingsStore.length > 500) globalReadingsStore.pop();
-
-      let comp = globalComponentsMap.get(r.mac);
-      if (!comp) {
-        comp = {
-          mac: r.mac,
-          id: `COMP-${r.mac.slice(-5).replace(/:/g, '')}`,
-          name: `Aerospace Part (${r.mac.slice(-8)})`,
-          station: 'Station 2',
-          process: 'Inspection',
-          status: componentStatus,
-          rssiZone,
-          battery,
-          lastShock: parseFloat(magnitude.toFixed(2)),
-          lastSeen: timestamp
-        };
-        globalComponentsMap.set(r.mac, comp);
-      } else {
-        comp.status = componentStatus;
-        comp.rssiZone = rssiZone;
-        comp.battery = battery;
-        comp.lastShock = parseFloat(magnitude.toFixed(2));
-        comp.lastSeen = timestamp;
-      }
-
-      if (componentStatus === 'NG' || componentStatus === 'WARNING') {
-        globalEventsStore.unshift({
-          timestamp,
-          mac: r.mac,
-          component_id: comp.id,
-          name: comp.name,
-          eventType,
-          value: `${magnitude.toFixed(2)}g`,
-          result: componentStatus
-        });
-      }
-
-      processedResults.push({ mac: r.mac, magnitude: magnitude.toFixed(2), status: componentStatus });
-    }
-
-    res.json({ status: 'SUCCESS', ingested: processedResults.length, plcState });
-  } catch (err: any) {
-    console.error('Ingest error:', err);
-    res.status(500).json({ error: err.message || 'Failed to ingest reading' });
-  }
-});
-
-app.get('/api/components', (req, res) => {
-  res.json({ status: 'SUCCESS', components: Array.from(globalComponentsMap.values()) });
-});
-
-app.get('/api/readings', (req, res) => {
-  const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
-  res.json({ status: 'SUCCESS', readings: globalReadingsStore.slice(0, limit) });
-});
-
-app.get('/api/plc/status', (req, res) => {
-  res.json({ status: 'SUCCESS', plc: plcState, thresholds: systemThresholds });
-});
-
-// Autonomous Line Simulator background runner
-if (SIMULATOR_ENABLED) {
-  const activeTags = [
-    { mac: 'AC:23:3F:00:11:22', id: 'COMP-TB88-001', name: 'Turbine Blade #1', station: 'Station 1' },
-    { mac: 'BC:57:29:11:22:33', id: 'COMP-WS92-002', name: 'Wing Spar Section', station: 'Station 2' },
-    { mac: 'DD:34:02:06:10:51', id: 'COMP-FS44-003', name: 'Fuselage Bulkhead', station: 'Station 3' }
-  ];
-
-  setInterval(async () => {
-    try {
-      const tag = activeTags[Math.floor(Math.random() * activeTags.length)];
-      const rand = Math.random();
-      let accX = 0.9 + Math.random() * 0.2;
-      let accY = -0.1 + Math.random() * 0.2;
-      let accZ = 0.95 + Math.random() * 0.1;
-      let battery = 88;
-
-      if (rand < 0.07) {
-        const shock = 3.0 + Math.random() * 2.0;
-        accX = shock * 0.7;
-        accY = shock * 0.5;
-        accZ = shock * 0.5;
-      } else if (rand < 0.17) {
-        const bump = 1.5 + Math.random() * 1.0;
-        accX = bump * 0.6;
-        accY = bump * 0.5;
-      } else if (rand < 0.20) {
-        battery = 15;
-      }
-
-      const rssi = -50 - Math.floor(Math.random() * 35);
-      const reading = {
-        mac: tag.mac,
-        rssi,
-        battery,
-        temperature: 23.5 + Math.random() * 3.0,
-        humidity: 42 + Math.random() * 10,
-        accX: parseFloat(accX.toFixed(2)),
-        accY: parseFloat(accY.toFixed(2)),
-        accZ: parseFloat(accZ.toFixed(2)),
-        timestamp: new Date().toISOString()
-      };
-
-      const magnitude = Math.sqrt(accX * accX + accY * accY + accZ * accZ);
-      let status = 'OK';
-      if (magnitude > systemThresholds.shockThreshold) {
-        status = 'NG';
-        sendPlcCommand('REJECT', `Autonomous line simulation: shock ${magnitude.toFixed(2)}g on ${tag.name}`);
-      } else if (magnitude > systemThresholds.warningThreshold || battery < systemThresholds.lowBatteryPercent) {
-        status = 'WARNING';
-      }
-
-      globalReadingsStore.unshift(reading);
-      if (globalReadingsStore.length > 500) globalReadingsStore.pop();
-
-      let comp = globalComponentsMap.get(tag.mac);
-      if (!comp) {
-        comp = { mac: tag.mac, id: tag.id, name: tag.name, station: tag.station, process: 'Inspection', status, rssiZone: rssi < -80 ? 'Far' : rssi < -60 ? 'Medium' : 'Near', battery, lastShock: magnitude.toFixed(2), lastSeen: reading.timestamp };
-        globalComponentsMap.set(tag.mac, comp);
-      } else {
-        comp.status = status;
-        comp.battery = battery;
-        comp.lastShock = magnitude.toFixed(2);
-        comp.lastSeen = reading.timestamp;
-      }
-    } catch (e) {
-      // suppress
-    }
-  }, 1000);
-}
 
 
 // -----------------------------------------------------------------------------
@@ -1346,9 +1357,9 @@ async function startServer() {
     });
   });
 
-  // Background broadcast interval: push latest telemetry to WebSocket clients at 2.5Hz
+  // Background broadcast interval: only push simulation telemetry in demo mode
   setInterval(async () => {
-    if (wss.clients.size > 0) {
+    if (wss.clients.size > 0 && currentOperatingMode === 'demo') {
       try {
         const telemetryRes = await callPythonBridge('get_device_telemetry', { mac: 'C3:44:88:A1:01:92' });
         const gatewayRes = await callPythonBridge('get_gateway_status');

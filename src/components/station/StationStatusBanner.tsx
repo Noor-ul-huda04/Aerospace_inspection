@@ -1,91 +1,156 @@
 import React from 'react';
 import { usePhysicalAi } from '../../context/AerospaceContext';
-import { 
-  CheckCircle2, 
-  AlertTriangle, 
-  OctagonAlert, 
-  ShieldAlert, 
-  Activity, 
-  Radio, 
-  Clock, 
-  Lock,
-  Unlock,
-  Cpu
+import {
+  CheckCircle2,
+  AlertTriangle,
+  OctagonAlert,
+  ShieldAlert,
+  Activity,
+  Radio,
+  Clock,
+  Cpu,
+  WifiOff,
 } from 'lucide-react';
 
 interface StationStatusBannerProps {
   onOpenClearanceModal?: () => void;
 }
 
-export const StationStatusBanner: React.FC<StationStatusBannerProps> = ({ onOpenClearanceModal }) => {
-  const { 
-    stationState, 
-    quarantineLatched, 
-    quarantineReason, 
-    emergencyStopped, 
-    isStale, 
-    packetAgeSec, 
+export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
+  const {
+    operatingMode,
+    isLiveConnected,
+    liveConnectionDetails,
+    liveBeacons,
+    esp32Controller,
+    stationState,
+    quarantineLatched,
+    quarantineReason,
+    emergencyStopped,
+    isStale,
+    packetAgeSec,
     sampleRateHz,
     components,
-    beaconMappings
+    beaconMappings,
   } = usePhysicalAi();
 
   const activeMapping = beaconMappings[0];
   const activeComponent = components[0];
 
   const getBannerDetails = () => {
+    if (operatingMode === 'live' && !isLiveConnected) {
+      return {
+        title: 'NO LIVE DATA SOURCE CONNECTED',
+        subtitle:
+          liveConnectionDetails.error ||
+          'Live Mode is active, but no hardware gateway or ESP32 controller is currently connected.',
+        badge: 'LIVE OFFLINE',
+        bg: 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-400',
+        dotBg: 'bg-rose-500',
+        icon: WifiOff,
+      };
+    }
+
     if (emergencyStopped) {
       return {
         title: 'EMERGENCY STOP ENGAGED',
-        subtitle: 'Physical push-pull E-Stop button actuated. Servos locked in safe position (Tray Open, Gate Closed).',
+        subtitle: 'Emergency stop interlock is active. Release gate locked closed and diverter tray held in safe state.',
         badge: 'HARDWARE INTERLOCK ACTIVE',
         bg: 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-400',
         dotBg: 'bg-red-500 animate-ping',
-        icon: OctagonAlert
+        icon: OctagonAlert,
       };
     }
+
     if (quarantineLatched) {
       return {
         title: 'COMPONENT QUARANTINED',
-        subtitle: quarantineReason || 'Critical handling breach exceeded AS9100 Rev D limit. Release gate locked. Diverter tray open.',
+        subtitle:
+          quarantineReason ||
+          'Critical handling breach exceeded AS9100 Rev D limit. Release gate locked. Diverter tray open.',
         badge: 'MANDATORY INSPECTION REQUIRED',
         bg: 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-400',
         dotBg: 'bg-rose-500 animate-pulse',
-        icon: ShieldAlert
+        icon: ShieldAlert,
       };
     }
+
+    if (operatingMode === 'live') {
+      if (liveConnectionDetails.gatewayConnected && !esp32Controller.connected) {
+        return {
+          title: 'LIVE BLE GATEWAY CONNECTED — CONTROLLER OFFLINE',
+          subtitle: `Receiving live BLE packets from Gateway ${liveConnectionDetails.gatewayMac || 'Connected'} (${liveConnectionDetails.deviceCount} devices). Physical ESP32 actuator controller is not connected.`,
+          badge: liveConnectionDetails.hasAccelStream ? 'LIVE GATEWAY STREAMING' : 'GATEWAY ONLINE (NO ACCEL)',
+          bg: 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-300',
+          dotBg: 'bg-emerald-500 animate-pulse',
+          icon: Radio,
+        };
+      }
+
+      return {
+        title: 'LIVE HARDWARE STATION ACTIVE',
+        subtitle: `Connected to live gateway ${liveConnectionDetails.gatewayMac || ''} and ESP32 controller ${esp32Controller.controllerId}.`,
+        badge: 'LIVE HARDWARE VERIFIED',
+        bg: 'bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
+        dotBg: 'bg-emerald-500 animate-pulse',
+        icon: CheckCircle2,
+      };
+    }
+
+    // Demo Mode states
     if (isStale) {
       return {
-        title: 'TELEMETRY STREAM STALE',
-        subtitle: `No packet received for ${packetAgeSec.toFixed(1)}s (threshold 5.0s). Safe lock engaged. Verify GAO gateway.`,
-        badge: 'SAFE LOCK ENGAGED',
+        title: 'DEMO TELEMETRY STREAM STALE',
+        subtitle: `Simulated packet timeout (${packetAgeSec.toFixed(1)}s > 5.0s threshold). Safe lock engaged.`,
+        badge: 'DEMO SAFE LOCK',
         bg: 'bg-amber-500/10 border-amber-500/40 text-amber-700 dark:text-amber-400',
         dotBg: 'bg-amber-500',
-        icon: AlertTriangle
+        icon: AlertTriangle,
       };
     }
+
     if (stationState === 'MONITORING') {
       return {
-        title: 'STATION MONITORING ACTIVE',
-        subtitle: `Tracking ${activeComponent?.name || 'Dummy Case'} on padded surface. Beacon advertising at ~${sampleRateHz} Hz.`,
-        badge: 'ALL HARDWARE VERIFIED',
+        title: 'DEMO STATION MONITORING ACTIVE',
+        subtitle: `Simulating ${activeComponent?.name || 'Sample Component'} handling telemetry at ~${sampleRateHz.toFixed(1)} Hz.`,
+        badge: 'DEMO SIMULATION',
         bg: 'bg-cyan-500/10 border-cyan-500/40 text-cyan-700 dark:text-cyan-400',
         dotBg: 'bg-cyan-500',
-        icon: Activity
+        icon: Activity,
       };
     }
+
     return {
-      title: 'STATION READY',
-      subtitle: 'ESP32 controller and limit switches verified. Ready for component transit and handling test.',
-      badge: 'STANDBY',
-      bg: 'bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
-      dotBg: 'bg-emerald-500',
-      icon: CheckCircle2
+      title: 'DEMO STATION READY',
+      subtitle: 'Simulated ESP32 controller and limit switches active for testing and demonstration.',
+      badge: 'DEMO STANDBY',
+      bg: 'bg-sky-500/10 border-sky-500/40 text-sky-700 dark:text-sky-400',
+      dotBg: 'bg-sky-500',
+      icon: CheckCircle2,
     };
   };
 
   const current = getBannerDetails();
   const Icon = current.icon;
+
+  const beaconLabel =
+    operatingMode === 'demo'
+      ? activeMapping?.beaconMac || '--'
+      : liveBeacons.length > 0
+      ? `${liveBeacons.length} Live Beacons`
+      : '--';
+
+  const packetAgeLabel =
+    operatingMode === 'live' && !liveConnectionDetails.gatewayConnected
+      ? '--'
+      : `${packetAgeSec.toFixed(1)}s`;
+
+  const controllerLabel =
+    operatingMode === 'demo'
+      ? 'Simulated (2.5s)'
+      : esp32Controller.connected
+      ? 'Connected'
+      : 'Disconnected';
 
   return (
     <div className={`p-4 sm:p-5 rounded-xl border backdrop-blur-sm transition-all ${current.bg} shadow-sm`}>
@@ -116,21 +181,37 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = ({ onOpen
           <div className="px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
             <Radio className="w-3.5 h-3.5 text-cyan-500" />
             <span className="text-slate-500 dark:text-slate-400">Beacon:</span>
-            <span className="font-semibold text-slate-800 dark:text-slate-200">{activeMapping?.beaconMac || 'C3:44:88:A1:01:92'}</span>
+            <span className="font-semibold text-slate-800 dark:text-slate-200">{beaconLabel}</span>
           </div>
 
           <div className="px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-slate-400" />
             <span className="text-slate-500 dark:text-slate-400">Packet Age:</span>
-            <span className={`font-semibold ${packetAgeSec > 3.0 ? 'text-amber-500' : 'text-emerald-500'}`}>
-              {packetAgeSec.toFixed(1)}s
+            <span
+              className={`font-semibold ${
+                packetAgeLabel === '--'
+                  ? 'text-slate-500'
+                  : packetAgeSec > 3.0
+                  ? 'text-amber-500'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            >
+              {packetAgeLabel}
             </span>
           </div>
 
           <div className="px-3 py-1.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5">
             <Cpu className="w-3.5 h-3.5 text-purple-500" />
             <span className="text-slate-500 dark:text-slate-400">ESP32 Watchdog:</span>
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400">Active (2.5s)</span>
+            <span
+              className={`font-semibold ${
+                controllerLabel === 'Disconnected'
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-emerald-600 dark:text-emerald-400'
+              }`}
+            >
+              {controllerLabel}
+            </span>
           </div>
         </div>
       </div>

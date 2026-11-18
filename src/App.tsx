@@ -31,21 +31,16 @@ export const AppContent: React.FC = () => {
   const renderActiveView = () => {
     switch (activeTab) {
       case 'station':
-      case 'dashboard':
-      case 'handling_monitor':
         return <StationView />;
       case 'components':
         return <ComponentsView />;
       case 'ai_inspection':
         return <AiInspectionWorkspace />;
       case 'events_quarantine':
-      case 'quality_review':
-      case 'alerts':
         return <EventsQuarantineView />;
       case 'work_orders':
         return <WorkOrdersView />;
       case 'reports':
-      case 'audit_reports':
         return <AuditHistoryView />;
       case 'settings':
         return <SettingsView />;
@@ -67,11 +62,6 @@ export const AppContent: React.FC = () => {
           <main className="flex-1 p-4 lg:p-6 pb-12">
             {renderActiveView()}
           </main>
-
-          {/* Footer Disclaimer */}
-          <footer className="py-2.5 px-4 bg-white dark:bg-slate-950 border-t border-slate-200 dark:border-slate-900 text-center text-[11px] text-slate-500 font-sans select-none transition-colors">
-            Demonstration system, not a certified aerospace safety system.
-          </footer>
         </div>
       </div>
 

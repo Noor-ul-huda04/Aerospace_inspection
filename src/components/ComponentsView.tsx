@@ -1,26 +1,23 @@
 import React, { useState } from 'react';
 import { usePhysicalAi } from '../context/AerospaceContext';
-import { AerospaceComponent, ComponentCategory, ComponentStatus } from '../types/aerospace';
-import { 
-  Boxes, 
-  Search, 
-  Plus, 
-  ScanSearch, 
-  FileText, 
-  CheckCircle2, 
-  AlertTriangle, 
-  Ban, 
-  ChevronRight,
-  ExternalLink
+import { ComponentCategory, ComponentStatus } from '../types/aerospace';
+import {
+  Boxes,
+  Search,
+  Plus,
+  ScanSearch,
+  ExternalLink,
+  Cpu,
 } from 'lucide-react';
 
 export const ComponentsView: React.FC = () => {
-  const { 
-    components, 
+  const {
+    operatingMode,
+    components,
     setSelectedComponentForInspection,
     setViewingComponentModal,
     setActiveTab,
-    setIsAddComponentModalOpen 
+    setIsAddComponentModalOpen,
   } = usePhysicalAi();
 
   const [search, setSearch] = useState('');
@@ -71,17 +68,18 @@ export const ComponentsView: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Complete chain-of-custody, serial tracking, materials certification, and direct AI inspection launch.
+            {operatingMode === 'live'
+              ? 'Live Mode: Showing genuine registered flight hardware from PostgreSQL backend.'
+              : 'Demo Mode: Sample aerospace hardware registry for testing and demonstration.'}
           </p>
         </div>
 
         <button
           onClick={() => setIsAddComponentModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white !text-white font-bold text-xs shadow transition cursor-pointer shrink-0"
-          style={{ color: '#ffffff' }}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow transition cursor-pointer shrink-0"
         >
-          <Plus className="w-4 h-4 text-white" style={{ color: '#ffffff' }} />
-          <span className="text-white !text-white font-bold" style={{ color: '#ffffff' }}>Register New Component</span>
+          <Plus className="w-4 h-4 text-white" />
+          <span>Register New Component</span>
         </button>
       </div>
 
@@ -95,7 +93,9 @@ export const ComponentsView: React.FC = () => {
           >
             <option value="ALL">All Categories</option>
             {categories.map((cat) => (
-              <option key={cat} value={cat}>{cat}</option>
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
             ))}
           </select>
 
@@ -106,7 +106,9 @@ export const ComponentsView: React.FC = () => {
           >
             <option value="ALL">All Statuses</option>
             {statuses.map((st) => (
-              <option key={st} value={st}>{st}</option>
+              <option key={st} value={st}>
+                {st}
+              </option>
             ))}
           </select>
         </div>
@@ -123,78 +125,108 @@ export const ComponentsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Components Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {filtered.map((comp) => (
-          <div
-            key={comp.id}
-            className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm hover:border-cyan-500/50 transition-all flex flex-col justify-between"
-          >
-            <div>
-              {/* Image Preview */}
-              <div className="h-40 bg-slate-950 relative overflow-hidden flex items-center justify-center border-b border-slate-200 dark:border-slate-800">
-                <img
-                  src={comp.imageUri || comp.image}
-                  alt={comp.name}
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[10px] font-bold bg-black/70 backdrop-blur-xs text-white">
-                  {comp.category}
-                </div>
-                <div className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded text-[10px] font-bold ${
-                  comp.status === 'Approved' ? 'bg-emerald-600 text-white' :
-                  comp.status === 'Quarantine' ? 'bg-rose-600 text-white' :
-                  comp.status === 'Rework' ? 'bg-amber-600 text-white' :
-                  'bg-blue-600 text-white'
-                }`}>
-                  {comp.status}
-                </div>
-              </div>
-
-              {/* Info Body */}
-              <div className="p-4 space-y-2 text-xs">
+      {/* Empty State or Components Grid */}
+      {filtered.length === 0 ? (
+        <div className="bg-white dark:bg-[#0c1322] border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-10 text-center space-y-2">
+          <Boxes className="w-8 h-8 text-slate-400 mx-auto" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            {components.length === 0
+              ? operatingMode === 'live'
+                ? 'No Live Components Registered'
+                : 'No Components Registered'
+              : 'No Components Match Filters'}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            {components.length === 0 && operatingMode === 'live'
+              ? 'No flight hardware records have been received or saved in Live Mode yet. Register a real component or verify backend API connectivity.'
+              : 'Try adjusting your search or filter criteria, or register a new aerospace component.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filtered.map((comp) => {
+            const imgSrc = comp.imageUri || comp.image;
+            return (
+              <div
+                key={comp.id}
+                className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-sm hover:border-cyan-500/50 transition-all flex flex-col justify-between"
+              >
                 <div>
-                  <div className="font-mono font-bold text-slate-900 dark:text-white text-sm">
-                    {comp.partNumber}
+                  {/* Image Preview or Clean Placeholder */}
+                  <div className="h-40 bg-slate-100 dark:bg-slate-950 relative overflow-hidden flex items-center justify-center border-b border-slate-200 dark:border-slate-800">
+                    {imgSrc ? (
+                      <img src={imgSrc} alt={comp.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="flex flex-col items-center gap-1.5 text-slate-400 dark:text-slate-600">
+                        <Cpu className="w-10 h-10" />
+                        <span className="text-[11px] font-mono">{comp.partNumber}</span>
+                      </div>
+                    )}
+                    <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded text-[10px] font-bold bg-black/70 backdrop-blur-xs text-white">
+                      {comp.category}
+                    </div>
+                    <div
+                      className={`absolute top-2.5 right-2.5 px-2 py-0.5 rounded text-[10px] font-bold ${
+                        comp.status === 'Approved'
+                          ? 'bg-emerald-600 text-white'
+                          : comp.status === 'Quarantine'
+                          ? 'bg-rose-600 text-white'
+                          : comp.status === 'Rework'
+                          ? 'bg-amber-600 text-white'
+                          : 'bg-blue-600 text-white'
+                      }`}
+                    >
+                      {comp.status}
+                    </div>
                   </div>
-                  <div className="font-semibold text-slate-700 dark:text-slate-300">
-                    {comp.name}
+
+                  {/* Info Body */}
+                  <div className="p-4 space-y-2 text-xs">
+                    <div>
+                      <div className="font-mono font-bold text-slate-900 dark:text-white text-sm">{comp.partNumber}</div>
+                      <div className="font-semibold text-slate-700 dark:text-slate-300">{comp.name}</div>
+                    </div>
+
+                    <div className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div>
+                        Serial: <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{comp.serialNumber}</span>
+                      </div>
+                      <div>
+                        Material: <span className="text-slate-800 dark:text-slate-200">{comp.material || comp.materialAlloy || '--'}</span>
+                      </div>
+                      <div>
+                        Location: <span className="text-slate-800 dark:text-slate-200">{comp.currentLocation}</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  <div>Serial: <span className="font-mono font-bold text-slate-800 dark:text-slate-200">{comp.serialNumber}</span></div>
-                  <div>Material: <span className="text-slate-800 dark:text-slate-200">{comp.material || comp.materialAlloy}</span></div>
-                  <div>Location: <span className="text-slate-800 dark:text-slate-200">{comp.currentLocation}</span></div>
+                {/* Bottom Actions */}
+                <div className="p-4 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                  <button
+                    onClick={() => setViewingComponentModal(comp)}
+                    className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
+                  >
+                    <span>Details &amp; Custody</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setSelectedComponentForInspection(comp);
+                      setActiveTab('ai_inspection');
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold shadow-sm cursor-pointer transition"
+                  >
+                    <ScanSearch className="w-3.5 h-3.5 text-white" />
+                    <span>Run AI Scan</span>
+                  </button>
                 </div>
               </div>
-            </div>
-
-            {/* Bottom Actions */}
-            <div className="p-4 pt-2 border-t border-slate-100 dark:divide-slate-800/80 flex items-center justify-between gap-2">
-              <button
-                onClick={() => setViewingComponentModal(comp)}
-                className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium cursor-pointer"
-              >
-                <span>Details &amp; Custody</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                onClick={() => {
-                  setSelectedComponentForInspection(comp);
-                  setActiveTab('ai_inspection');
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white !text-white text-xs font-bold shadow-sm cursor-pointer transition"
-                style={{ color: '#ffffff' }}
-              >
-                <ScanSearch className="w-3.5 h-3.5 text-white" style={{ color: '#ffffff' }} />
-                <span className="text-white !text-white font-bold" style={{ color: '#ffffff' }}>Run AI Scan</span>
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

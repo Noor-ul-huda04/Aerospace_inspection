@@ -1,28 +1,23 @@
 import React, { useState } from 'react';
 import { useAerospace, HandlingMonitorEvent } from '../context/AerospaceContext';
-import { 
-  AlertTriangle, 
-  ShieldCheck, 
-  Clock, 
-  Search, 
-  Filter, 
-  Eye, 
-  Download,
-  FileCheck2,
+import {
+  ShieldCheck,
+  Search,
+  Eye,
   Lock,
   CheckCircle2,
-  Activity
+  Activity,
 } from 'lucide-react';
 import { EventDetailModal } from './station/EventDetailModal';
 import { InspectorClearanceModal } from './station/InspectorClearanceModal';
 
 export const EventsQuarantineView: React.FC = () => {
-  const { 
-    handlingMonitorEvents, 
-    quarantineLatched, 
-    quarantineReason, 
+  const {
+    operatingMode,
+    handlingMonitorEvents,
+    quarantineLatched,
+    quarantineReason,
     quarantineEventId,
-    currentUserRole 
   } = useAerospace();
 
   const [filter, setFilter] = useState<'ALL' | 'CRITICAL' | 'MODERATE' | 'QUARANTINED'>('ALL');
@@ -31,9 +26,10 @@ export const EventsQuarantineView: React.FC = () => {
   const [showClearanceModal, setShowClearanceModal] = useState(false);
 
   const filteredEvents = handlingMonitorEvents.filter((e: HandlingMonitorEvent) => {
-    const matchesSearch = e.componentId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          e.partNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          e.id.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch =
+      e.componentId.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      e.partNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      e.id.toLowerCase().includes(searchTerm.toLowerCase());
     if (!matchesSearch) return false;
     if (filter === 'CRITICAL') return e.riskLevel === 'CRITICAL';
     if (filter === 'MODERATE') return e.riskLevel === 'MODERATE';
@@ -45,32 +41,34 @@ export const EventsQuarantineView: React.FC = () => {
     <div className="space-y-6 pb-12">
       {/* Active Quarantine Alert if latched */}
       {quarantineLatched && (
-        <div className="bg-rose-950/80 border-2 border-rose-500 rounded-xl p-5 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="bg-rose-50 dark:bg-rose-950/80 border-2 border-rose-500 rounded-xl p-5 shadow-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="p-2.5 bg-rose-500/20 border border-rose-400 rounded-lg text-rose-300">
+            <div className="p-2.5 bg-rose-500/20 border border-rose-400 rounded-lg text-rose-700 dark:text-rose-300">
               <Lock className="w-6 h-6 animate-pulse" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-rose-100 uppercase tracking-wide">
+                <h3 className="text-sm font-bold text-rose-900 dark:text-rose-100 uppercase tracking-wide">
                   Station Hardware Latched in Quarantine
                 </h3>
-                {quarantineEventId && <span className="font-mono text-xs text-rose-300 font-bold">({quarantineEventId})</span>}
+                {quarantineEventId && (
+                  <span className="font-mono text-xs text-rose-700 dark:text-rose-300 font-bold">({quarantineEventId})</span>
+                )}
               </div>
-              <p className="text-xs text-rose-200 mt-0.5">
+              <p className="text-xs text-rose-800 dark:text-rose-200 mt-0.5">
                 {quarantineReason || 'Critical threshold breach recorded. Release gate locked shut, diverter tray deployed.'}
               </p>
-              <p className="text-[11px] text-rose-300/80 mt-1">
+              <p className="text-[11px] text-rose-700 dark:text-rose-300/80 mt-1">
                 AS9100 Rev D Mandate: Zero autonomous self-clearing. Requires signed Quality Inspector disposition.
               </p>
             </div>
           </div>
           <button
             onClick={() => setShowClearanceModal(true)}
-            className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg border border-rose-400 shadow-md flex items-center gap-1.5 transition-transform active:scale-95 shrink-0"
+            className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg border border-rose-500 shadow-md flex items-center gap-1.5 transition-transform active:scale-95 shrink-0 cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4" />
-            Inspect & Sign Off Clearance
+            Inspect &amp; Sign Off Clearance
           </button>
         </div>
       )}
@@ -81,10 +79,12 @@ export const EventsQuarantineView: React.FC = () => {
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Activity className="w-5 h-5 text-sky-500 dark:text-sky-400" />
-              Handling Events & Quality Quarantine Register
+              Handling Events &amp; Quality Quarantine Register
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Deterministic classifications, shock transients, and electro-mechanical limit switch records.
+              {operatingMode === 'live'
+                ? 'Live Mode: Genuine handling events recorded from connected hardware APIs.'
+                : 'Demo Mode: Deterministic shock classifications and simulated limit switch verification logs.'}
             </p>
           </div>
 
@@ -98,24 +98,30 @@ export const EventsQuarantineView: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setFilter('ALL')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                filter === 'ALL' ? 'bg-sky-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                filter === 'ALL'
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               All Events ({handlingMonitorEvents.length})
             </button>
             <button
               onClick={() => setFilter('QUARANTINED')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                filter === 'QUARANTINED' ? 'bg-rose-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                filter === 'QUARANTINED'
+                  ? 'bg-rose-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Quarantine / Breaches
             </button>
             <button
               onClick={() => setFilter('CRITICAL')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                filter === 'CRITICAL' ? 'bg-amber-600 text-white shadow-xs' : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                filter === 'CRITICAL'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               Critical Only
@@ -153,15 +159,17 @@ export const EventsQuarantineView: React.FC = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
               {filteredEvents.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-400 font-sans">
-                    No events match the selected filter.
+                  <td colSpan={9} className="py-8 text-center text-slate-500 dark:text-slate-400 font-sans">
+                    {handlingMonitorEvents.length === 0 && operatingMode === 'live'
+                      ? 'No live handling events recorded from connected hardware yet.'
+                      : 'No events match the selected filter.'}
                   </td>
                 </tr>
               ) : (
                 filteredEvents.map((evt: HandlingMonitorEvent) => (
                   <tr key={evt.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
                     <td className="py-2.5 px-3 text-sky-600 dark:text-sky-400 font-bold">{evt.id}</td>
-                    <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400 text-[11px]">
+                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 text-[11px]">
                       {new Date(evt.timestamp).toLocaleTimeString()}
                     </td>
                     <td className="py-2.5 px-3 font-sans">
@@ -169,53 +177,57 @@ export const EventsQuarantineView: React.FC = () => {
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">{evt.partNumber}</div>
                     </td>
                     <td className="py-2.5 px-3 font-sans">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
-                        evt.classification === 'IMPACT' || evt.riskLevel === 'CRITICAL'
-                          ? 'bg-rose-950 text-rose-300 border border-rose-800'
-                          : evt.classification === 'REPEATED_ROUGH_HANDLING'
-                          ? 'bg-amber-950 text-amber-300 border border-amber-800'
-                          : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                      }`}>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                          evt.classification === 'IMPACT' || evt.riskLevel === 'CRITICAL'
+                            ? 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
+                            : evt.classification === 'REPEATED_ROUGH_HANDLING'
+                            ? 'bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800'
+                            : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
+                        }`}
+                      >
                         {evt.classification}
                       </span>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-bold text-slate-200">
+                    <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-slate-200">
                       {evt.peakG.toFixed(2)}G
                     </td>
-                    <td className="py-2.5 px-3 text-right text-slate-300">
+                    <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
                       {evt.peakJerk.toFixed(1)}
                     </td>
                     <td className="py-2.5 px-3 font-sans">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                        evt.verificationStatus === 'VERIFIED'
-                          ? 'text-emerald-400 bg-emerald-950/60'
-                          : evt.verificationStatus === 'FAULT'
-                          ? 'text-rose-400 bg-rose-950/60'
-                          : 'text-amber-400 bg-amber-950/60'
-                      }`}>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                          evt.verificationStatus === 'VERIFIED'
+                            ? 'text-emerald-700 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-950/60'
+                            : evt.verificationStatus === 'FAULT'
+                            ? 'text-rose-700 bg-rose-50 dark:text-rose-400 dark:bg-rose-950/60'
+                            : 'text-amber-700 bg-amber-50 dark:text-amber-400 dark:bg-amber-950/60'
+                        }`}
+                      >
                         {evt.verificationStatus}
                       </span>
                     </td>
                     <td className="py-2.5 px-3 font-sans">
                       {evt.clearedBy ? (
-                        <div className="flex items-center gap-1 text-[11px] text-emerald-400 font-mono">
+                        <div className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-mono font-semibold">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>Cleared ({evt.clearedBy})</span>
                         </div>
                       ) : evt.riskLevel === 'CRITICAL' ? (
-                        <span className="text-[11px] text-rose-400 font-bold font-mono">
+                        <span className="text-[11px] text-rose-700 dark:text-rose-400 font-bold font-mono">
                           QUARANTINED
                         </span>
                       ) : (
-                        <span className="text-[11px] text-slate-400 font-mono">Routine Pass</span>
+                        <span className="text-[11px] text-slate-600 dark:text-slate-400 font-mono">Routine Pass</span>
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-sans">
                       <button
                         onClick={() => setSelectedEvent(evt)}
-                        className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded border border-slate-700 inline-flex items-center gap-1 transition-colors"
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs rounded border inline-flex items-center gap-1 transition-colors cursor-pointer"
                       >
-                        <Eye className="w-3 h-3 text-sky-400" />
+                        <Eye className="w-3 h-3 text-sky-600 dark:text-sky-400" />
                         Details
                       </button>
                     </td>
@@ -228,15 +240,8 @@ export const EventsQuarantineView: React.FC = () => {
       </div>
 
       {/* Modals */}
-      <EventDetailModal 
-        event={selectedEvent}
-        onClose={() => setSelectedEvent(null)}
-      />
-
-      <InspectorClearanceModal 
-        isOpen={showClearanceModal}
-        onClose={() => setShowClearanceModal(false)}
-      />
+      <EventDetailModal event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+      <InspectorClearanceModal isOpen={showClearanceModal} onClose={() => setShowClearanceModal(false)} />
     </div>
   );
 };
