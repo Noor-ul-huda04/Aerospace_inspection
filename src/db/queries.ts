@@ -1,4 +1,4 @@
-import { db } from './index.ts';
+import { db, withDbRetry } from './index.ts';
 import {
   users,
   components,
@@ -12,7 +12,7 @@ import {
   hardwareControllers,
   actuatorCommands,
 } from './schema.ts';
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, sql } from 'drizzle-orm';
 
 // User Helpers
 export async function getOrCreateUser(uid: string, email: string, role = 'QUALITY_ENGINEER') {
@@ -139,22 +139,16 @@ export async function seedInitialDataIfEmpty() {
 
 // Components
 export async function getComponents() {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(components);
-  } catch (error) {
-    console.error('Database query getComponents failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 export async function getComponentById(id: string) {
-  try {
+  return await withDbRetry(async () => {
     const res = await db.select().from(components).where(eq(components.id, id));
     return res[0] || null;
-  } catch (error) {
-    console.error('Database query getComponentById failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 export async function insertComponent(comp: {
@@ -252,21 +246,15 @@ export async function deleteComponent(id: string) {
 
 // Gateways & Beacons
 export async function getGateways() {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(gateways);
-  } catch (error) {
-    console.error('Database query getGateways failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 export async function getBeacons() {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(beacons);
-  } catch (error) {
-    console.error('Database query getBeacons failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // Telemetry Readings
@@ -283,7 +271,7 @@ export async function insertTelemetry(reading: {
   batteryPct?: number;
   rssi?: number;
 }) {
-  try {
+  return await withDbRetry(async () => {
     const res = await db.insert(telemetryReadings).values(reading).returning();
     // Update beacon last seen
     await db
@@ -295,14 +283,11 @@ export async function insertTelemetry(reading: {
       })
       .where(eq(beacons.beaconMac, reading.beaconMac));
     return res[0];
-  } catch (error) {
-    console.error('Database insertTelemetry failed:', error);
-    throw new Error('Database insert failed', { cause: error });
-  }
+  });
 }
 
 export async function getLatestTelemetry(beaconMac?: string, limit = 50) {
-  try {
+  return await withDbRetry(async () => {
     if (beaconMac) {
       return await db
         .select()
@@ -316,10 +301,7 @@ export async function getLatestTelemetry(beaconMac?: string, limit = 50) {
       .from(telemetryReadings)
       .orderBy(desc(telemetryReadings.timestamp))
       .limit(limit);
-  } catch (error) {
-    console.error('Database getLatestTelemetry failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // Handling Events
@@ -358,12 +340,9 @@ export async function insertHandlingEvent(event: {
 }
 
 export async function getHandlingEvents(limit = 50) {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(handlingEvents).orderBy(desc(handlingEvents.timestamp)).limit(limit);
-  } catch (error) {
-    console.error('Database getHandlingEvents failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // AI Inspection Results
@@ -394,12 +373,9 @@ export async function insertAiInspection(inspection: {
 }
 
 export async function getAiInspections(limit = 50) {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(aiInspectionResults).orderBy(desc(aiInspectionResults.timestamp)).limit(limit);
-  } catch (error) {
-    console.error('Database getAiInspections failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // Human Quality-Review Decisions
@@ -414,7 +390,7 @@ export async function insertInspectionReview(review: {
   as9100Code?: string;
   signature?: string;
 }) {
-  try {
+  return await withDbRetry(async () => {
     const res = await db.insert(inspectionReviews).values(review).returning();
     await db.insert(auditLogs).values({
       action: 'HUMAN_QUALITY_REVIEW_DISPOSITION',
@@ -424,29 +400,20 @@ export async function insertInspectionReview(review: {
       details: `AS9100 Disposition: ${review.disposition}. Findings: ${review.findings}`,
     });
     return res[0];
-  } catch (error) {
-    console.error('Database insertInspectionReview failed:', error);
-    throw new Error('Database insert failed', { cause: error });
-  }
+  });
 }
 
 export async function getInspectionReviews(limit = 50) {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(inspectionReviews).orderBy(desc(inspectionReviews.timestamp)).limit(limit);
-  } catch (error) {
-    console.error('Database getInspectionReviews failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // Audit Logs
 export async function getAuditLogs(limit = 100) {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(auditLogs).orderBy(desc(auditLogs.timestamp)).limit(limit);
-  } catch (error) {
-    console.error('Database getAuditLogs failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // Actuator Commands History
@@ -463,32 +430,23 @@ export async function insertActuatorCommand(data: {
   humanConfirmed?: boolean;
   reason?: string;
 }) {
-  try {
+  return await withDbRetry(async () => {
     const result = await db.insert(actuatorCommands).values(data).returning();
     return result[0];
-  } catch (error) {
-    console.error('Database insertActuatorCommand failed:', error);
-    throw new Error('Database insert failed', { cause: error });
-  }
+  });
 }
 
 export async function getActuatorCommands(limit = 50) {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(actuatorCommands).orderBy(desc(actuatorCommands.createdAt)).limit(limit);
-  } catch (error) {
-    console.error('Database getActuatorCommands failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 // Hardware Controllers
 export async function getHardwareControllers() {
-  try {
+  return await withDbRetry(async () => {
     return await db.select().from(hardwareControllers);
-  } catch (error) {
-    console.error('Database getHardwareControllers failed:', error);
-    throw new Error('Database query failed', { cause: error });
-  }
+  });
 }
 
 export async function updateHardwareControllerState(controllerId: string, data: Partial<typeof hardwareControllers.$inferInsert>) {
@@ -508,35 +466,58 @@ export async function updateHardwareControllerState(controllerId: string, data: 
 // System stats
 export async function getDatabaseMetrics() {
   try {
-    const compCount = await db.select().from(components);
-    const gateCount = await db.select().from(gateways);
-    const beacCount = await db.select().from(beacons);
-    const telemCount = await db.select().from(telemetryReadings);
-    const handCount = await db.select().from(handlingEvents);
-    const aiCount = await db.select().from(aiInspectionResults);
-    const revCount = await db.select().from(inspectionReviews);
-    const audCount = await db.select().from(auditLogs);
+    return await withDbRetry(async () => {
+      const [
+        compRes,
+        gateRes,
+        beacRes,
+        telemRes,
+        handRes,
+        aiRes,
+        revRes,
+        audRes,
+      ] = await Promise.all([
+        db.select({ count: sql<number>`count(*)::int` }).from(components),
+        db.select({ count: sql<number>`count(*)::int` }).from(gateways),
+        db.select({ count: sql<number>`count(*)::int` }).from(beacons),
+        db.select({ count: sql<number>`count(*)::int` }).from(telemetryReadings),
+        db.select({ count: sql<number>`count(*)::int` }).from(handlingEvents),
+        db.select({ count: sql<number>`count(*)::int` }).from(aiInspectionResults),
+        db.select({ count: sql<number>`count(*)::int` }).from(inspectionReviews),
+        db.select({ count: sql<number>`count(*)::int` }).from(auditLogs),
+      ]);
 
-    return {
-      connected: true,
-      instance: 'Cloud SQL Developer Edition (PostgreSQL)',
-      region: 'asia-southeast1',
-      counts: {
-        components: compCount.length,
-        gateways: gateCount.length,
-        beacons: beacCount.length,
-        telemetry: telemCount.length,
-        handlingEvents: handCount.length,
-        aiInspections: aiCount.length,
-        qualityReviews: revCount.length,
-        auditLogs: audCount.length,
-      },
-    };
-  } catch (error) {
-    console.error('Database getDatabaseMetrics failed:', error);
+      return {
+        connected: true,
+        instance: 'Cloud SQL Developer Edition (PostgreSQL)',
+        region: 'asia-southeast1',
+        counts: {
+          components: compRes[0]?.count ?? 0,
+          gateways: gateRes[0]?.count ?? 0,
+          beacons: beacRes[0]?.count ?? 0,
+          telemetry: telemRes[0]?.count ?? 0,
+          handlingEvents: handRes[0]?.count ?? 0,
+          aiInspections: aiRes[0]?.count ?? 0,
+          qualityReviews: revRes[0]?.count ?? 0,
+          auditLogs: audRes[0]?.count ?? 0,
+        },
+      };
+    }, 2);
+  } catch (error: any) {
+    console.warn('Database getDatabaseMetrics unavailable (will auto-reconnect):', error?.message || error);
     return {
       connected: false,
       error: 'Failed to query database metrics',
+      counts: {
+        components: 0,
+        gateways: 0,
+        beacons: 0,
+        telemetry: 0,
+        handlingEvents: 0,
+        aiInspections: 0,
+        qualityReviews: 0,
+        auditLogs: 0,
+      },
     };
   }
 }

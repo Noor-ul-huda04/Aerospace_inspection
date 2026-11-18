@@ -69,6 +69,16 @@ export interface AerospaceContextType {
   // Operating Modes: Demo (Simulation) vs Live (Real Gateway)
   operatingMode: 'demo' | 'live';
   setOperatingMode: (mode: 'demo' | 'live') => void;
+  isLiveConnected: boolean;
+  liveConnectionDetails: {
+    isConnected: boolean;
+    source: string | null;
+    gatewayMac: string | null;
+    deviceCount: number;
+    lastReceivedAt: string | null;
+    error: string | null;
+  };
+  retryLiveConnection: () => Promise<void>;
 
   // Real Hardware Demonstration Station State
   stationState: StationOperationalState;
