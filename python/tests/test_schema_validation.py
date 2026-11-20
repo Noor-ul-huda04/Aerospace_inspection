@@ -1,6 +1,6 @@
 """
 Python Unit Tests for Inspection Schema Validation
-Conforming to AS9100 Rev D Defect Reporting
+Conforming to D2 Optical Defect & Custody Reporting
 """
 
 import unittest

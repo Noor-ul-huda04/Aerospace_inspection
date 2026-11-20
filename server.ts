@@ -2,6 +2,8 @@ import dotenv from 'dotenv';
 dotenv.config();
 dotenv.config({ path: '.env.example' });
 
+import fs from 'node:fs';
+import { performance } from 'node:perf_hooks';
 import express from 'express';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
@@ -33,6 +35,19 @@ import {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function loadJsonFileSafe(relPath: string, fallback: any = {}) {
+  try {
+    const abs = path.join(__dirname, relPath);
+    return JSON.parse(fs.readFileSync(abs, 'utf-8'));
+  } catch {
+    return fallback;
+  }
+}
+
+function getD2Policy() {
+  return loadJsonFileSafe('config/d2_policy.json', {});
+}
 
 const app = express();
 const PORT = 3000;
@@ -94,7 +109,7 @@ function callPythonBridge(action: string, payload: any = {}): Promise<any> {
         }
       });
 
-      const bodyInput = { ...payload, bridge_action: action, action };
+      const bodyInput = { bridge_action: action, ...payload };
       pyProcess.stdin.write(JSON.stringify(bodyInput));
       pyProcess.stdin.end();
     } catch (err: any) {
@@ -183,6 +198,8 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
         upstream_url: `${APERTURE_GATEWAY_BASE}/latest`,
         gateway_mac: 'DEMO304A2657',
         received_at: new Date().toISOString(),
+        sample_rate_hz: 2.5,
+        low_rate_warning: 'short impact peaks may be missed; inspection-grade decision unavailable',
         total_packets: 35,
         unique_devices_count: demoDevices.length,
         kkm_sensor_count: demoDevices.filter(d => d.is_kkm).length,
@@ -305,6 +322,8 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
       upstream_url: upstreamUrl,
       gateway_mac: gmac,
       received_at: receivedAt,
+      sample_rate_hz: 2.5,
+      low_rate_warning: 'short impact peaks may be missed; inspection-grade decision unavailable',
       total_packets: objs.length,
       unique_devices_count: parsedDevices.length,
       kkm_sensor_count: parsedDevices.filter(d => d.is_kkm).length,
@@ -457,12 +476,19 @@ let liveControllerState: {
   servoGateState: 'CLOSED',
 };
 
+function getControllerHeartbeatLimitMs(): number {
+  const policy = getD2Policy();
+  const limitSec = Number(policy?.timing_limits?.controller_heartbeat_timeout_sec ?? 5.0);
+  return (Number.isFinite(limitSec) && limitSec > 0 ? limitSec : 5.0) * 1000;
+}
+
 function isLiveControllerConnected(): boolean {
-  return liveControllerState.connected && Date.now() - liveControllerState.lastHeartbeatMs < 15000;
+  const limitMs = getControllerHeartbeatLimitMs();
+  return liveControllerState.connected && Date.now() - liveControllerState.lastHeartbeatMs <= limitMs;
 }
 
 // Endpoint for genuine physical ESP32 hardware controller heartbeats
-app.post('/api/station/controller/heartbeat', (req, res) => {
+app.post('/api/station/controller/heartbeat', async (req, res) => {
   const { controller_id, ip_address, firmware_version, physical_estop_active, servo_tray_state, servo_gate_state } = req.body || {};
   liveControllerState = {
     connected: true,
@@ -474,7 +500,13 @@ app.post('/api/station/controller/heartbeat', (req, res) => {
     servoTrayState: servo_tray_state === 'OPEN' ? 'OPEN' : 'CLOSED',
     servoGateState: servo_gate_state === 'OPEN' ? 'OPEN' : 'CLOSED',
   };
-  res.json({ status: 'SUCCESS', connected: true, received_at: new Date().toISOString() });
+  await callPythonBridge('esp32_command', { action: 'HEARTBEAT', target: 'BOTH', operator_id: controller_id || 'ESP32-LIVE' }).catch(() => null);
+  res.json({
+    status: 'SUCCESS',
+    connected: true,
+    controller_heartbeat_timeout_sec: getControllerHeartbeatLimitMs() / 1000,
+    received_at: new Date().toISOString(),
+  });
 });
 
 // Query operating mode (demo vs live)
@@ -618,23 +650,100 @@ async function handleGetStationStatus(req: express.Request, res: express.Respons
   });
 }
 
+// Policy configuration & synthetic evaluation metadata endpoint
+app.get('/api/station/policy', (req, res) => {
+  const policy = getD2Policy();
+  const evaluation = loadJsonFileSafe('config/evaluation_report.json', { data_source: 'SYNTHETIC' });
+  const meta = loadJsonFileSafe('python/ml/artifacts/model_meta.json', { data_source: 'SYNTHETIC' });
+  res.json({
+    status: 'SUCCESS',
+    disclaimer: policy.disclaimer || 'Demonstration design, not a certified aerospace inspection or safety system.',
+    policy,
+    evaluation,
+    model_meta: meta,
+  });
+});
+
+// Replay dataset endpoint (explicitly labeled REPLAY, never live hardware)
+app.get('/api/station/replay-windows', (req, res) => {
+  const raw = loadJsonFileSafe('config/replay_dataset.json', []);
+  const list = Array.isArray(raw) ? raw : [];
+  const windows = list.map((r: any, idx: number) => ({
+    ...r,
+    window_id: r.window_id || r.sequence_id || `REPLAY-${idx + 1}`,
+    event_id: r.event_id || r.sequence_id || `EV-REPLAY-${idx + 1}`,
+    session_id: r.session_id || 'REPLAY-SESS',
+    component_id: r.component_id || 'COMP-TB88-001',
+    label: r.label || r.true_label || 'REPLAY',
+    sample_rate_hz: r.sample_rate_hz || 400,
+    accel_range_g: r.accel_range_g || 16,
+    unit: 'g',
+    data_source: 'REPLAY',
+  }));
+  res.json({
+    status: 'SUCCESS',
+    banner: 'REPLAY',
+    data_source: 'REPLAY',
+    notice: 'Recorded replay windows — not a live physical demonstration.',
+    count: windows.length,
+    windows,
+  });
+});
+
+// Complete 400 Hz event-window ingestion endpoint (0.5 s pre + 1.5 s post trigger)
+app.post('/api/station/event-window', async (req, res) => {
+  const t0 = performance.now();
+  const body = req.body || {};
+  const rawUnit = body.unit;
+  if (!rawUnit || String(rawUnit).trim().toLowerCase() !== 'g') {
+    return res.status(400).json({
+      status: 'ERROR',
+      error: `Invalid or missing acceleration unit '${rawUnit}'. Documented acceleration unit must be 'g'.`,
+    });
+  }
+  if (!body.event_id || !body.session_id || !Array.isArray(body.samples)) {
+    return res.status(400).json({
+      status: 'ERROR',
+      error: 'event_id, session_id, and samples array are required.',
+    });
+  }
+
+  const result = await callPythonBridge('ingest_event_window', body);
+  const totalLatencyMs = Math.round((performance.now() - t0) * 1000) / 1000;
+
+  if (result?.status === 'ERROR') {
+    return res.status(400).json({
+      ...result,
+      server_latency_ms: totalLatencyMs,
+    });
+  }
+
+  res.json({
+    ...result,
+    server_latency_ms: totalLatencyMs,
+  });
+});
+
 // Live physical demonstration station status
 app.get('/api/hardware/station', handleGetStationStatus);
 
 // Alias for station status
 app.get('/api/station/status', handleGetStationStatus);
 
-// ESP32 local controller commands
+// ESP32 local controller commands (explicit set-state, idempotent command_id, expiry checked)
 app.post('/api/station/controller/command', async (req, res) => {
   const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
   if (requestedMode === 'live' && !isLiveControllerConnected()) {
     return res.status(503).json({
       status: 'ERROR',
       success: false,
-      error: 'No physical ESP32 controller connected in Live Mode.',
+      error: 'Controller heartbeat stale or offline (>5.0 s limit) in Live Mode.',
     });
   }
   const result = await callPythonBridge('esp32_command', req.body);
+  if (result?.command_status === 'REJECTED' || result?.command_status === 'EXPIRED') {
+    return res.status(400).json(result);
+  }
   res.json(result);
 });
 
@@ -704,14 +813,99 @@ app.post('/api/simulation/control', async (req, res) => {
   res.json(result);
 });
 
-// ML Inference Endpoint: delegates window feature/samples classification to Python ML engine
+// ML Inference Endpoint: delegates window feature/samples classification to Python ML engine or explicit BASELINE_RULES
 app.post('/api/handling/infer', async (req, res) => {
   try {
-    const result = await callPythonBridge('ml_infer', req.body);
+    const action = req.body?.use_baseline_rules ? 'baseline_rules_infer' : 'ml_infer';
+    const result = await callPythonBridge(action, req.body);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message || 'ML Inference failed', status: 'ERROR' });
   }
+});
+
+// Part C: Camera Service & Automatic Visual Inspection Endpoints
+app.get('/api/camera/status', async (req, res) => {
+  const result = await callPythonBridge('camera_status');
+  res.json(result);
+});
+
+app.post('/api/camera/config', async (req, res) => {
+  const result = await callPythonBridge('camera_configure', req.body || {});
+  if (result?.status === 'ERROR') {
+    return res.status(400).json(result);
+  }
+  res.json(result);
+});
+
+app.post('/api/camera/reference', async (req, res) => {
+  const result = await callPythonBridge('camera_capture_reference', req.body || {});
+  if (result?.status === 'ERROR') {
+    return res.status(400).json(result);
+  }
+  res.json(result);
+});
+
+app.post('/api/camera/inspect', async (req, res) => {
+  const result = await callPythonBridge('camera_inspect', req.body || {});
+  if (result?.status === 'ERROR') {
+    return res.status(400).json(result);
+  }
+  res.json(result);
+});
+
+// Part A4: Collection Mode & One-Command Retrain Endpoints
+app.get('/api/collection/runs', async (req, res) => {
+  const result = await callPythonBridge('collection_list');
+  res.json(result);
+});
+
+app.post('/api/collection/record', async (req, res) => {
+  const result = await callPythonBridge('collection_record', req.body || {});
+  if (result?.status === 'ERROR') {
+    return res.status(400).json(result);
+  }
+  res.json(result);
+});
+
+app.post('/api/collection/retrain', async (req, res) => {
+  const result = await callPythonBridge('collection_retrain', req.body || {});
+  if (result?.status === 'ERROR') {
+    return res.status(400).json(result);
+  }
+  res.json(result);
+});
+
+// Part D2: Flagged Event Report Endpoints (JSON + PDF)
+app.get('/api/station/events/:eventId/report.json', async (req, res) => {
+  const result = await callPythonBridge('get_event_report', { event_id: req.params.eventId, format: 'json' });
+  if (result?.status === 'ERROR') {
+    return res.status(404).json(result);
+  }
+  res.json(result.report || result);
+});
+
+app.get('/api/station/events/:eventId/report.pdf', async (req, res) => {
+  const result = await callPythonBridge('get_event_report', { event_id: req.params.eventId, format: 'pdf' });
+  if (result?.status === 'ERROR' || !result?.pdf_base64) {
+    return res.status(404).json(result || { status: 'ERROR', error: 'PDF report unavailable' });
+  }
+  const pdfBuf = Buffer.from(result.pdf_base64, 'base64');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="d2-event-${req.params.eventId}.pdf"`);
+  res.send(pdfBuf);
+});
+
+// Part D3: Scripted Cycle & 10-Cycle Automated Demonstration Runner
+app.post('/api/station/scripted-cycle', async (req, res) => {
+  const result = await callPythonBridge('run_scripted_cycles', req.body || {});
+  res.json(result);
+});
+
+// Part D4: Fault-Injection Verification Suite (12 faults)
+app.post('/api/station/fault-injection/run', async (req, res) => {
+  const result = await callPythonBridge('run_fault_injection', req.body || {});
+  res.json(result);
 });
 
 // -----------------------------------------------------------------------------
@@ -941,42 +1135,18 @@ app.delete('/api/components/:id', async (req, res) => {
 });
 
 // -----------------------------------------------------------------------------
-// RFID Tracking & Telemetry Registration
+// RFID Endpoint (Disabled unless optional_features.rfid_portal_reader is enabled)
 // -----------------------------------------------------------------------------
 
 app.post('/api/rfid/event', async (req, res) => {
-  try {
-    const { rfid_tag, beacon_mac, component_id, rssi, event_type, location } = req.body;
-    const beaconMac = beacon_mac || 'C3:44:88:A1:01:92';
-    const telem = await dbInsertTelemetry({
-      beaconMac,
-      componentId: component_id,
-      accelX: 0.02,
-      accelY: 0.01,
-      accelZ: 1.0,
-      totalG: 1.0,
-      jerk: 0.1,
-      tiltAngle: 1.5,
-      rssi: rssi ? parseInt(rssi, 10) : -58,
-      batteryPct: 98,
+  const policy = getD2Policy();
+  if (!policy?.optional_features?.rfid_portal_reader) {
+    return res.status(410).json({
+      status: 'DISABLED',
+      error: 'RFID portal reader is disabled in the D2 specification.',
     });
-    res.status(201).json({
-      status: 'SUCCESS',
-      message: 'RFID tracking event registered',
-      data: {
-        rfid_tag,
-        beacon_mac: beaconMac,
-        component_id,
-        location: location || 'Receiving Dock Gate A',
-        event_type: event_type || 'RFID_TAG_SCANNED',
-        timestamp: new Date().toISOString(),
-        telemetry_id: telem?.id,
-      },
-    });
-  } catch (err: any) {
-    console.error('Failed to record RFID event:', err);
-    res.status(500).json({ error: err.message || 'Failed to record RFID event' });
   }
+  return res.status(410).json({ status: 'DISABLED', error: 'RFID portal reader not configured.' });
 });
 
 app.post('/api/telemetry', async (req, res) => {
@@ -1086,10 +1256,10 @@ app.post('/api/inspections/disposition', async (req, res) => {
       disposition: req.body.disposition || 'APPROVED',
       inspectorId: req.body.inspector_id || 'TECH-4091',
       inspectorName: req.body.inspector_name || 'Sarah Jenkins',
-      findings: req.body.findings || 'All AS9100 Rev D visual criteria verified nominal.',
+      findings: req.body.findings || 'D2 handling inspection checklist completed.',
       correctiveAction: req.body.corrective_action,
-      as9100Code: 'AS9100D-8.4.3',
-      signature: req.body.signature || 'Digital Signoff Certified',
+      as9100Code: 'D2-RIG-LOG',
+      signature: req.body.signature || 'Inspector Sign-Off Logged',
     });
   } catch (err) {
     console.warn('Cloud SQL human review persist note:', err);
@@ -1166,10 +1336,10 @@ app.post('/api/inspections', async (req, res) => {
       disposition: disposition || 'APPROVED',
       inspectorId: inspector_id || 'INSP-TECH-401',
       inspectorName: inspector_name || 'Sarah Jenkins',
-      findings: findings || 'Nominal optical surface check per AS9100 Rev D.',
+      findings: findings || 'D2 optical review item logged.',
       correctiveAction: corrective_action,
-      as9100Code: 'AS9100D-8.4.3',
-      signature: signature || 'Certified Digital Inspection',
+      as9100Code: 'D2-RIG-LOG',
+      signature: signature || 'Inspector Sign-Off Logged',
     });
     res.status(201).json({ status: 'SUCCESS', inspection: review });
   } catch (err: any) {
@@ -1307,12 +1477,15 @@ app.get('/api/db/schema', async (req, res) => {
 // -----------------------------------------------------------------------------
 
 app.get('/api/healthz', (req, res) => {
+  const policy = getD2Policy();
   res.json({
     status: 'ok',
     gateway: 'GAO 217030 BLE Gateway',
-    beacons: 'KKM S5 Waterproof Sensor Beacons (x2)',
-    database: 'PostgreSQL AS9100 Rev D Schema',
-    ai_engine: 'Google Gemini 3.8 Flash',
+    beacons: 'KKM S5 Sensor Beacon (1 active, low-rate telemetry)',
+    high_rate_capture: `${policy?.high_rate_capture?.sample_rate_hz ?? 400} Hz window ingestion`,
+    database: 'PostgreSQL D2 Traceability Schema',
+    ai_engine: 'Google Gemini Narration (Advisory Only)',
+    disclaimer: policy?.disclaimer || 'Demonstration design, not a certified aerospace inspection or safety system.',
     timestamp: new Date().toISOString(),
   });
 });
@@ -1394,7 +1567,7 @@ async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

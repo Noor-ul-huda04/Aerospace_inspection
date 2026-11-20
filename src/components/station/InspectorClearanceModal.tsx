@@ -17,8 +17,8 @@ export const InspectorClearanceModal: React.FC<InspectorClearanceModalProps> = (
 
   const [inspectorName, setInspectorName] = useState('Sarah Jenkins');
   const [badgeNumber, setBadgeNumber] = useState('QA-8841');
-  const [disposition, setDisposition] = useState<'CLEARED_USE_AS_IS' | 'REWORK_REQUIRED' | 'SCRAP' | 'RE-INSPECT'>('CLEARED_USE_AS_IS');
-  const [reasonNotes, setReasonNotes] = useState('Visual inspection and eddy current check completed. Foam padding absorbed transient jolt within allowable threshold. No structural defect.');
+  const [disposition, setDisposition] = useState<'RELEASE_AUTHORIZED' | 'REWORK_REQUIRED' | 'REINSPECT' | 'SCRAP'>('RELEASE_AUTHORIZED');
+  const [reasonNotes, setReasonNotes] = useState('Unusual handling event inspected on demonstration rig. Latch cleared to start new handling session.');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -57,8 +57,8 @@ export const InspectorClearanceModal: React.FC<InspectorClearanceModalProps> = (
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-semibold text-slate-100">Quality Inspector Clearance Sign-Off</h2>
-              <p className="text-xs text-slate-400">AS9100 Rev D Quarantine Disposition & Release Authorization</p>
+              <h2 className="text-base font-semibold text-slate-100">Inspector Clearance &amp; Session Reset</h2>
+              <p className="text-xs text-slate-400">D2 Policy Step (e): Clear Latch &amp; Start New Handling Session</p>
             </div>
           </div>
           <button 
@@ -125,10 +125,10 @@ export const InspectorClearanceModal: React.FC<InspectorClearanceModalProps> = (
               onChange={(e) => setDisposition(e.target.value as any)}
               className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-sky-500 font-mono"
             >
-              <option value="CLEARED_USE_AS_IS">CLEARED_USE_AS_IS - No damage; within flight envelope</option>
-              <option value="REWORK_REQUIRED">REWORK_REQUIRED - Requires bench inspection & rework</option>
-              <option value="RE-INSPECT">RE-INSPECT - Secondary NDT ultrasonic scan required</option>
-              <option value="SCRAP">SCRAP - Irreparable internal micro-cracking</option>
+              <option value="RELEASE_AUTHORIZED">RELEASE_AUTHORIZED - Inspection completed; reset session latch</option>
+              <option value="REWORK_REQUIRED">REWORK_REQUIRED - Hold for bench rework before next session</option>
+              <option value="REINSPECT">REINSPECT - Additional visual/bench check required</option>
+              <option value="SCRAP">SCRAP - Remove dummy/test unit from handling session</option>
             </select>
           </div>
 

@@ -36,7 +36,7 @@ export const NewScanModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <Radio className="w-4 h-4 text-cyan-500" />
             <span className="text-xs font-bold text-slate-900 dark:text-slate-100 uppercase">
-              RFID &amp; Optical Scan Trigger
+              Optical Surface Check Trigger
             </span>
           </div>
           <button
@@ -66,7 +66,7 @@ export const NewScanModal: React.FC = () => {
           </div>
 
           <p className="text-slate-500 leading-relaxed">
-            Interrogates UHF RFID tag and immediately mounts part onto optical turntable for Gemini multimodal inspection.
+            Loads the selected D2 test article into the optical surface check workspace for manual review and sign-off.
           </p>
 
           <div className="pt-2 flex justify-end gap-2">
@@ -89,7 +89,7 @@ export const NewScanModal: React.FC = () => {
               ) : (
                 <>
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Interrogate &amp; Inspect</span>
+                  <span>Open Optical Inspection</span>
                 </>
               )}
             </button>

@@ -59,9 +59,9 @@ export async function inspectComponentWithGemini(request: InspectRequest): Promi
     const fallbackFindings: InspectionFinding[] = [
       {
         id: 'demo-offline-1',
-        type: 'Surface Scuff',
+        type: 'Visible Anomaly Candidate',
         severity: 'MINOR',
-        description: 'DEMO MODE (Rate Limit or Offline): Minor scuffing detected on outer coating.',
+        description: 'DEMO MODE (Offline Fallback): visible anomaly candidates flagged for operator review.',
         bbox: { x: 35, y: 30, w: 25, h: 25 },
         estimatedSizeMm: 1.2,
         confidence: 0.82,
@@ -70,8 +70,9 @@ export async function inspectComponentWithGemini(request: InspectRequest): Promi
 
     return {
       findings: fallbackFindings,
-      overallResult: 'NORMAL',
-      reasoning: 'DEMO MODE: Gemini rate limit reached or offline. Baseline certified reference profile active.',
+      overallResult: 'REVIEW_REQUIRED',
+      reasoning:
+        'DEMO MODE: Gemini offline fallback (read-only narration). Demonstration design, not a certified aerospace inspection or safety system.',
       confidence: 0.82,
       isDemoMode: true,
       modelUsed: 'offline-demo-fallback',
@@ -80,8 +81,9 @@ export async function inspectComponentWithGemini(request: InspectRequest): Promi
       success: true,
       data: {
         findings: fallbackFindings,
-        overallResult: 'NORMAL',
-        reasoning: 'DEMO MODE: Baseline certified reference profile active.',
+        overallResult: 'REVIEW_REQUIRED',
+        reasoning:
+          'DEMO MODE: Offline preview fallback. Demonstration design, not a certified aerospace inspection or safety system.',
       },
     };
   }
@@ -108,12 +110,18 @@ export async function explainHandlingEventWithGemini(features: {
 
     return await response.json();
   } catch (err: any) {
-    const isHigh = features.peakG > 2.0;
+    const isHigh = features.peakG >= 2.5 || features.peakJerk >= 12.0 || features.tiltChangeDeg >= 45.0;
     return {
-      summary: `Mechanical sensor registered peak ${features.peakG.toFixed(2)}G.`,
+      summary: isHigh
+        ? `Unusual handling detected — inspection required. Logged event: peak ${features.peakG.toFixed(2)} g, jerk ${features.peakJerk.toFixed(1)} g/s.`
+        : `Logged event within nominal thresholds (peak ${features.peakG.toFixed(2)} g).`,
       riskLevel: isHigh ? 'CRITICAL' : 'LOW',
-      potentialDamage: isHigh ? 'Potential structural stress or micro-crack deformation.' : 'Routine transport vibration.',
-      recommendedAction: isHigh ? 'Escalate for ultrasonic NDT inspection.' : 'Standard handling release authorized.',
+      potentialDamage: isHigh
+        ? 'Unusual handling detected — inspection required. Acceleration indicates inspection required only (not proof of damage or airworthiness).'
+        : 'No anomalous handling threshold exceeded. Demonstration design, not a certified aerospace inspection or safety system.',
+      recommendedAction: isHigh
+        ? 'Unusual handling detected — inspection required. Operator review required before clearing latch.'
+        : 'Narration of logged decision only. Release requires verified safety checks.',
       ruleFallbackUsed: true,
     };
   }
@@ -141,15 +149,16 @@ export async function compareWithReferenceGemini(payload: {
   } catch (err: any) {
     return {
       hasDifferences: true,
-      summary: 'DEMO MODE: Offline comparison baseline detected superficial surface contrast difference.',
+      summary:
+        'DEMO MODE: Offline comparison detected visible anomaly candidates vs. reference frame. Demonstration design, not a certified aerospace inspection or safety system.',
       differences: [
         {
-          location: 'Airfoil trailing edge',
-          description: 'Slight surface reflectance change compared to reference.',
+          location: 'Case surface region',
+          description: 'Visible surface contrast difference compared to session reference frame.',
           severity: 'MINOR',
         },
       ],
-      recommendedDisposition: 'RELEASE_AUTHORIZED',
+      recommendedDisposition: 'INSPECTION_REQUIRED',
       isDemoMode: true,
     };
   }

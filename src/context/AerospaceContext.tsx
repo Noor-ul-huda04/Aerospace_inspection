@@ -18,6 +18,18 @@ import {
   StationHardwarePipeline,
   ComponentBeaconMapping,
   CalibrationBaseline,
+  ActuatorVerificationStatus,
+  ModelResultPayload,
+  PolicyDecisionPayload,
+  EventWindowIngestPayload,
+  EventWindowIngestResponse,
+  ReplayWindowItem,
+  CameraStatusPayload,
+  CameraInspectionResult,
+  CollectionPrompt,
+  CollectionRunSummary,
+  ScriptedCycleReport,
+  FaultInjectionReport,
 } from '../types/d2Handling';
 import { handlingAiEngine } from '../services/handlingAiEngine';
 import {
@@ -45,12 +57,31 @@ export interface HandlingMonitorEvent {
   tiltChangeDeg: number;
   durationMs: number;
   rmsVibration: number;
-  classification: HandlingClassification;
+  classification: HandlingClassification | 'REVIEW_REQUIRED';
   riskLevel: 'LOW' | 'MODERATE' | 'CRITICAL';
   status: 'PENDING_REVIEW' | 'INSPECTED' | 'QUARANTINED' | 'DISMISSED';
-  verificationStatus: 'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT';
+  verificationStatus: ActuatorVerificationStatus;
   aiExplanation?: string;
   clearedBy?: string;
+  score?: number | null;
+  uncalibrated?: boolean;
+  modelVersion?: string;
+  modelStatus?: string;
+  dataSource?: string;
+  windowId?: string;
+  dataAgeSec?: number;
+  decision?: string;
+  latencyMs?: number;
+  commandId?: string;
+  replay?: boolean;
+  commands?: Array<{ command_id: string; action: string; feedback: string; timestamp_utc?: string }>;
+  frames?: Array<{ frame_id: string; sha256: string; captured_at_utc?: string; source_type?: string; image_data_url?: string }>;
+  cameraResult?: Record<string, any> | null;
+  cameraConfidence?: number | null;
+  finalDisposition?: string;
+  autoReleaseLogMessage?: string | null;
+  latencies?: { event_to_command_ms?: number | null; event_to_camera_ms?: number | null };
+  ruleResult?: Record<string, any> | null;
 }
 
 export interface LiveConnectionDetails {
@@ -99,8 +130,58 @@ export interface AerospaceContextType {
   emergencyStopped: boolean;
   servoTrayState: 'OPEN' | 'CLOSED';
   servoGateState: 'OPEN' | 'CLOSED';
-  trayVerificationStatus: 'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT';
-  gateVerificationStatus: 'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT';
+  trayVerificationStatus: ActuatorVerificationStatus;
+  gateVerificationStatus: ActuatorVerificationStatus;
+
+  // D2 Model vs Policy & High-Rate Window State
+  latestModelResult: ModelResultPayload | null;
+  latestPolicyDecision: PolicyDecisionPayload | null;
+  activeWindowId: string | null;
+  dataAgeSec: number;
+  dataSource: string;
+  replayWindows: ReplayWindowItem[];
+  isReplayActive: boolean;
+  activeReplayMeta: ReplayWindowItem | null;
+  lastCommandFeedback: string | null;
+  automationMode: string;
+
+  // Part C: Camera Inspection State & Actions
+  cameraStatus: CameraStatusPayload | null;
+  latestCameraInspection: CameraInspectionResult | null;
+  refreshCameraStatus: () => Promise<void>;
+  configureCamera: (cfg: {
+    source?: string;
+    usb_device_index?: number;
+    stream_url?: string;
+    simulated_scenario?: string;
+    camera_online?: boolean;
+  }) => Promise<void>;
+  captureCameraReference: () => Promise<void>;
+  runCameraInspection: (opts?: {
+    event_id?: string;
+    operator_confirmed?: boolean;
+    scenario_override?: string;
+  }) => Promise<CameraInspectionResult | null>;
+
+  // Part A4: Collection Mode & Retrain
+  collectionRuns: CollectionRunSummary[];
+  recordCollectionWindow: (
+    prompt: CollectionPrompt,
+    metadata?: {
+      operator?: string;
+      orientation?: string;
+      session?: string;
+      hardware_revision?: string;
+      mounting?: string;
+    }
+  ) => Promise<{ success: boolean; run?: any; error?: string }>;
+  retrainFromCollections: () => Promise<any>;
+
+  // Part D3 & D4: Scripted Cycle Runner & Fault Injection Suite
+  scriptedCycleReport: ScriptedCycleReport | null;
+  runScriptedCycle: (cycles: 1 | 10) => Promise<ScriptedCycleReport | null>;
+  faultInjectionReport: FaultInjectionReport | null;
+  runFaultInjection: (faultId?: string) => Promise<FaultInjectionReport | null>;
 
   // Operator & Inspector Actions
   clearQuarantineByInspector: (inspectorName: string, badgeNumber: string, disposition: string, reasonNotes: string) => Promise<boolean>;
@@ -109,6 +190,8 @@ export interface AerospaceContextType {
   resetStationSafety: () => Promise<void>;
   actuateServoTray: (open: boolean) => Promise<void>;
   actuateServoGate: (open: boolean) => Promise<void>;
+  submitEventWindow: (payload: EventWindowIngestPayload) => Promise<EventWindowIngestResponse | null>;
+  runReplayWindow: (windowIdOrItem: string | ReplayWindowItem) => Promise<EventWindowIngestResponse | null>;
   simulateHandlingShock: (severity: 'routine' | 'moderate' | 'critical') => void;
   simulateStaleTelemetry: (enableStale: boolean) => void;
 
@@ -317,38 +400,26 @@ const DISCONNECTED_LIVE_CONTROLLER: Esp32ControllerContract = {
 const INITIAL_DEMO_BEACON_MAPPINGS: ComponentBeaconMapping[] = [
   {
     beaconMac: 'C3:44:88:A1:01:92',
+    enabled: true,
     componentId: 'COMP-TB88-001',
-    componentName: 'High-Pressure Turbine Blade',
+    componentName: 'High-Pressure Turbine Blade Dummy Case',
     partNumber: 'TB-8840-HP',
-    material: 'CMSX-4 Single-Crystal Superalloy',
-    spec: 'AS9100 Rev D - Critical Rotating Hardware',
+    material: 'Instrumented Aluminum / Foam-Lined Dummy Case',
+    spec: 'D2 Handling Rig Primary Beacon',
     batteryPercent: 94,
     rssi: -64,
     lastSeenMs: Date.now(),
     packetAgeSec: 0.4,
     isStale: false,
     sampleRateHz: 2.5,
-  },
-  {
-    beaconMac: 'D4:55:92:B2:02:45',
-    componentId: 'COMP-WS92-002',
-    componentName: 'Composite Wing Spar Section',
-    partNumber: 'WS-9210-CF',
-    material: 'CFRP Carbon Fiber Composite',
-    spec: 'AS9100 Rev D - Primary Flight Aerostructure',
-    batteryPercent: 88,
-    rssi: -71,
-    lastSeenMs: Date.now(),
-    packetAgeSec: 0.8,
-    isStale: false,
-    sampleRateHz: 2.5,
+    lowRateWarning: 'short impact peaks may be missed; inspection-grade decision unavailable',
   },
 ];
 
 const INITIAL_DEMO_HANDLING_EVENTS: HandlingMonitorEvent[] = [
   {
     id: 'HE-1024',
-    timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
+    timestamp: new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z',
     componentId: 'COMP-TB88-001',
     partNumber: 'TB-8840-HP',
     beaconMac: 'C3:44:88:A1:01:92',
@@ -361,7 +432,15 @@ const INITIAL_DEMO_HANDLING_EVENTS: HandlingMonitorEvent[] = [
     riskLevel: 'CRITICAL',
     status: 'QUARANTINED',
     verificationStatus: 'VERIFIED',
-    aiExplanation: 'Simulated impact jolt on padded test surface exceeding 2.50G threshold. Diverter tray opened. Release locked.',
+    score: 0.91,
+    uncalibrated: true,
+    modelVersion: 'd2_rf_v2.0.0',
+    modelStatus: 'LOADED',
+    dataSource: 'SYNTHETIC',
+    windowId: 'WIN-DEMO-1024',
+    dataAgeSec: 0.12,
+    decision: 'INSPECTION_REQUIRED',
+    aiExplanation: 'Unusual handling detected — inspection required. Synthetic padded-surface impact window (2.85g). Inspection tray opened; release gate blocked.',
   },
 ];
 
@@ -411,12 +490,43 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [demoEmergencyStopped, setDemoEmergencyStopped] = useState<boolean>(false);
   const [demoServoTrayState, setDemoServoTrayState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
   const [demoServoGateState, setDemoServoGateState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
-  const [demoTrayVerificationStatus, setDemoTrayVerificationStatus] = useState<'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT'>('VERIFIED');
-  const [demoGateVerificationStatus, setDemoGateVerificationStatus] = useState<'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT'>('VERIFIED');
+  const [demoTrayVerificationStatus, setDemoTrayVerificationStatus] = useState<ActuatorVerificationStatus>('VERIFIED');
+  const [demoGateVerificationStatus, setDemoGateVerificationStatus] = useState<ActuatorVerificationStatus>('VERIFIED');
   const [demoEsp32Controller, setDemoEsp32Controller] = useState<Esp32ControllerContract>(INITIAL_DEMO_CONTROLLER);
   const [demoBeaconMappings, setDemoBeaconMappings] = useState<ComponentBeaconMapping[]>(INITIAL_DEMO_BEACON_MAPPINGS);
   const [demoTelemetrySamples, setDemoTelemetrySamples] = useState<AccelSample[]>([]);
   const [demoHandlingEvents, setDemoHandlingEvents] = useState<HandlingMonitorEvent[]>(INITIAL_DEMO_HANDLING_EVENTS);
+  const [demoLatestModelResult, setDemoLatestModelResult] = useState<ModelResultPayload | null>({
+    classification: 'NORMAL_HANDLING',
+    score: null,
+    uncalibrated: true,
+    model_version: 'baseline_init',
+    model_status: 'AWAITING_400HZ_WINDOW',
+    data_source: 'SYNTHETIC',
+    window_id: 'WIN-STANDBY',
+    data_age_sec: 0,
+  });
+  const [demoLatestPolicyDecision, setDemoLatestPolicyDecision] = useState<PolicyDecisionPayload | null>({
+    decision: 'AWAITING_CLASSIFICATION',
+    requires_inspection: false,
+    latch_state: 'NONE',
+    tray_action: 'CLOSE_INSPECTION_TRAY',
+    release_gate_action: 'CLOSED_BLOCKED',
+  });
+  const [demoActiveWindowId, setDemoActiveWindowId] = useState<string | null>(null);
+  const [demoDataAgeSec, setDemoDataAgeSec] = useState<number>(0);
+  const [demoDataSource, setDemoDataSource] = useState<string>('SYNTHETIC');
+  const [replayWindows, setReplayWindows] = useState<ReplayWindowItem[]>([]);
+  const [isReplayActive, setIsReplayActive] = useState<boolean>(false);
+  const [activeReplayMeta, setActiveReplayMeta] = useState<ReplayWindowItem | null>(null);
+  const [lastCommandFeedback, setLastCommandFeedback] = useState<string | null>(null);
+  const [automationMode, setAutomationMode] = useState<string>('LEARNED_ML');
+  const [cameraStatus, setCameraStatus] = useState<CameraStatusPayload | null>(null);
+  const [latestCameraInspection, setLatestCameraInspection] = useState<CameraInspectionResult | null>(null);
+  const [collectionRuns, setCollectionRuns] = useState<CollectionRunSummary[]>([]);
+  const [scriptedCycleReport, setScriptedCycleReport] = useState<ScriptedCycleReport | null>(null);
+  const [faultInjectionReport, setFaultInjectionReport] = useState<FaultInjectionReport | null>(null);
+
   const [demoComponents, setDemoComponents] = useState<AerospaceComponent[]>(() =>
     loadStoredData(STORAGE_KEYS.COMPONENTS, SEED_COMPONENTS)
   );
@@ -459,12 +569,16 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [liveEmergencyStopped, setLiveEmergencyStopped] = useState<boolean>(false);
   const [liveServoTrayState, setLiveServoTrayState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
   const [liveServoGateState, setLiveServoGateState] = useState<'OPEN' | 'CLOSED'>('CLOSED');
-  const [liveTrayVerificationStatus, setLiveTrayVerificationStatus] = useState<'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT'>('UNVERIFIED');
-  const [liveGateVerificationStatus, setLiveGateVerificationStatus] = useState<'COMMANDED' | 'VERIFIED' | 'UNVERIFIED' | 'FAULT'>('UNVERIFIED');
+  const [liveTrayVerificationStatus, setLiveTrayVerificationStatus] = useState<ActuatorVerificationStatus>('UNVERIFIED');
+  const [liveGateVerificationStatus, setLiveGateVerificationStatus] = useState<ActuatorVerificationStatus>('UNVERIFIED');
   const [liveEsp32Controller, setLiveEsp32Controller] = useState<Esp32ControllerContract>(DISCONNECTED_LIVE_CONTROLLER);
   const [liveBeacons, setLiveBeacons] = useState<LiveBeaconPacket[]>([]);
   const [liveTelemetrySamples, setLiveTelemetrySamples] = useState<AccelSample[]>([]);
   const [liveHandlingEvents, setLiveHandlingEvents] = useState<HandlingMonitorEvent[]>([]);
+  const [liveLatestModelResult, setLiveLatestModelResult] = useState<ModelResultPayload | null>(null);
+  const [liveLatestPolicyDecision, setLiveLatestPolicyDecision] = useState<PolicyDecisionPayload | null>(null);
+  const [liveActiveWindowId, setLiveActiveWindowId] = useState<string | null>(null);
+  const [liveDataAgeSec, setLiveDataAgeSec] = useState<number>(0);
   const [liveComponents, setLiveComponents] = useState<AerospaceComponent[]>([]);
   const [liveWorkOrders, setLiveWorkOrders] = useState<WorkOrder[]>([]);
   const [liveQuarantineRecords, setLiveQuarantineRecords] = useState<QuarantineRecord[]>([]);
@@ -548,8 +662,89 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   }, [currentUserRole]);
 
   // ---------------------------------------------------------------------------
-  // DEMO MODE: Periodic Synthetic Telemetry (~2.5 Hz)
+  // DEMO MODE: Periodic Synthetic ~2.5 Hz Low-Rate Telemetry + Initial Replay/Latch Hydration
   // ---------------------------------------------------------------------------
+  useEffect(() => {
+    if (operatingMode !== 'demo') return;
+
+    // Load replay windows catalog for Demo Mode inspection replay triggers
+    fetch('/api/station/replay-windows')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data && Array.isArray(data.windows)) {
+          setReplayWindows(data.windows);
+        }
+      })
+      .catch(() => {});
+
+    // Hydrate persisted station latch & controller state across restarts
+    fetch('/api/station/status?mode=demo')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        const hs = data?.hardware_status;
+        if (!hs) return;
+        if (hs.quarantine_latched) {
+          setDemoQuarantineLatched(true);
+          setDemoQuarantineReason(hs.quarantine_reason || 'Persisted station latch active.');
+          setDemoQuarantineEventId(hs.quarantine_event_id || null);
+          setDemoStationState((hs.decision_state as StationOperationalState) || 'INSPECTION_REQUIRED');
+        } else if (hs.decision_state === 'ELIGIBLE_FOR_RELEASE') {
+          setDemoStationState('ELIGIBLE_FOR_RELEASE');
+        }
+        if (hs.controller?.servo_tray?.commanded_state) {
+          setDemoServoTrayState(hs.controller.servo_tray.commanded_state === 'OPEN' ? 'OPEN' : 'CLOSED');
+        }
+        if (hs.controller?.servo_gate?.commanded_state) {
+          setDemoServoGateState(hs.controller.servo_gate.commanded_state === 'OPEN' ? 'OPEN' : 'CLOSED');
+        }
+        if (hs.latest_model_result) {
+          setDemoLatestModelResult(hs.latest_model_result);
+          setDemoActiveWindowId(hs.latest_model_result.window_id || null);
+          setDemoDataAgeSec(hs.latest_model_result.data_age_sec ?? 0);
+          setDemoDataSource(hs.latest_model_result.data_source || 'SYNTHETIC');
+        }
+        if (hs.latest_policy_decision) {
+          setDemoLatestPolicyDecision(hs.latest_policy_decision);
+        }
+        if (hs.latest_camera_inspection) {
+          setLatestCameraInspection(hs.latest_camera_inspection);
+        }
+        if (hs.camera) {
+          setCameraStatus(hs.camera);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/camera/status')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data?.camera) {
+          setCameraStatus(data.camera);
+          if (data.camera.latest_inspection_result) {
+            setLatestCameraInspection(data.camera.latest_inspection_result);
+          }
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/collection/runs')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data && Array.isArray(data.runs)) {
+          setCollectionRuns(data.runs);
+        }
+      })
+      .catch(() => {});
+
+    fetch('/api/station/policy')
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        const mode = data?.evaluation?.recommended_automation_mode;
+        if (mode) setAutomationMode(mode);
+      })
+      .catch(() => {});
+  }, [operatingMode]);
+
   useEffect(() => {
     if (operatingMode !== 'demo') return;
     if (demoEmergencyStopped) return;
@@ -761,11 +956,14 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           id: r.inspectionId || String(r.id),
           componentId: r.componentId,
           partNumber: r.componentId,
-          serialNumber: r.as9100Code || 'AS9100D',
+          serialNumber: r.as9100Code || 'D2-RIG-LOG',
+          type: 'Special Inspection',
           date: r.timestamp ? new Date(r.timestamp).toISOString().slice(0, 16).replace('T', ' ') : '',
           inspector: r.inspectorName || r.inspectorId || 'Inspector',
-          aiResult: r.disposition || 'REVIEW',
+          aiResult: (r.disposition === 'APPROVED' ? 'Normal' : r.disposition === 'QUARANTINE' ? 'Anomaly Detected' : 'Review Required'),
           humanResult: r.disposition === 'APPROVED' ? 'Approved' : r.disposition === 'QUARANTINE' ? 'Quarantined' : 'Rework Required',
+          status: 'Completed',
+          imageUri: '',
           findings: [],
           notes: r.findings || '',
         }));
@@ -860,76 +1058,142 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   // ---------------------------------------------------------------------------
-  // ACTUATOR & SAFETY ACTIONS (strictly mode-aware)
+  // ACTUATOR & SAFETY ACTIONS (strictly mode-aware, explicit set-state + command_id + expiry)
   // ---------------------------------------------------------------------------
+  const makeCommandMeta = () => ({
+    command_id: `CMD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    issued_at_utc: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 10000).toISOString(),
+  });
+
   const actuateServoTray = async (open: boolean) => {
+    const action = open ? 'OPEN_INSPECTION_TRAY' : 'CLOSE_INSPECTION_TRAY';
+    const meta = makeCommandMeta();
     if (operatingMode === 'live') {
       if (!liveEsp32Controller.connected) return;
-      setLiveTrayVerificationStatus('COMMANDED');
-      setLiveServoTrayState(open ? 'OPEN' : 'CLOSED');
+      setLiveTrayVerificationStatus('ACCEPTED');
       try {
         const res = await fetch('/api/station/controller/command?mode=live', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: open ? 'OPEN_TRAY' : 'CLOSE_TRAY', target: 'TRAY', operator_id: currentUserRole, mode: 'live' }),
+          body: JSON.stringify({
+            action,
+            target: 'TRAY',
+            target_state: open ? 'OPEN' : 'CLOSED',
+            operator_id: currentUserRole,
+            mode: 'live',
+            ...meta,
+          }),
         });
-        setLiveTrayVerificationStatus(res.ok ? 'VERIFIED' : 'UNVERIFIED');
-      } catch {
-        setLiveTrayVerificationStatus('UNVERIFIED');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.success === false) {
+          setLiveTrayVerificationStatus('FAULT');
+          setLastCommandFeedback(data?.error || `Tray command rejected (HTTP ${res.status})`);
+          return;
+        }
+        setLiveServoTrayState(open ? 'OPEN' : 'CLOSED');
+        setLiveTrayVerificationStatus(data?.verification_status || 'COMPLETE');
+        setLastCommandFeedback(`${action}: ${data?.command_status || 'COMPLETE'} (${meta.command_id})`);
+      } catch (err: any) {
+        setLiveTrayVerificationStatus('TIMEOUT');
+        setLastCommandFeedback(err?.message || 'Tray command error');
       }
       return;
     }
 
-    setDemoTrayVerificationStatus('COMMANDED');
-    setDemoServoTrayState(open ? 'OPEN' : 'CLOSED');
+    setDemoTrayVerificationStatus('ACCEPTED');
     try {
-      await fetch('/api/station/controller/command?mode=demo', {
+      const res = await fetch('/api/station/controller/command?mode=demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: open ? 'OPEN_TRAY' : 'CLOSE_TRAY', target: 'TRAY', operator_id: currentUserRole, mode: 'demo' }),
+        body: JSON.stringify({
+          action,
+          target: 'TRAY',
+          target_state: open ? 'OPEN' : 'CLOSED',
+          operator_id: currentUserRole,
+          mode: 'demo',
+          ...meta,
+        }),
       });
-      setTimeout(() => {
-        setDemoTrayVerificationStatus('VERIFIED');
-        logAuditEvent('ACTUATOR_VERIFIED_BY_SWITCH', 'SERVO_1_TRAY', 'ME-8108', `Tray position ${open ? 'OPEN' : 'CLOSED'} verified by limit switch contact.`);
-      }, 400);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        setDemoTrayVerificationStatus('FAULT');
+        setLastCommandFeedback(data?.error || `Tray command ${data?.command_status || 'REJECTED'}`);
+        return;
+      }
+      setDemoServoTrayState(open ? 'OPEN' : 'CLOSED');
+      setDemoTrayVerificationStatus(data?.verification_status || 'VERIFIED');
+      setLastCommandFeedback(`${action}: ${data?.command_status || 'COMPLETE'} (${meta.command_id})`);
+      logAuditEvent('ACTUATOR_VERIFIED_BY_SWITCH', 'SERVO_1_TRAY', 'ME-8108', `${action} ${open ? 'OPEN' : 'CLOSED'} (${meta.command_id}) verified by limit switch contact.`);
     } catch {
-      setDemoTrayVerificationStatus('UNVERIFIED');
+      setDemoTrayVerificationStatus('TIMEOUT');
     }
   };
 
   const actuateServoGate = async (open: boolean) => {
+    const target_state = open ? 'OPEN' : 'CLOSED';
+    const meta = makeCommandMeta();
     if (operatingMode === 'live') {
       if (!liveEsp32Controller.connected || (liveQuarantineLatched && open) || (liveEmergencyStopped && open)) return;
-      setLiveGateVerificationStatus('COMMANDED');
-      setLiveServoGateState(open ? 'OPEN' : 'CLOSED');
+      setLiveGateVerificationStatus('ACCEPTED');
       try {
         const res = await fetch('/api/station/controller/command?mode=live', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: open ? 'OPEN_GATE' : 'CLOSE_GATE', target: 'GATE', operator_id: currentUserRole, mode: 'live' }),
+          body: JSON.stringify({
+            action: 'SET_RELEASE_GATE',
+            target: 'GATE',
+            target_state,
+            operator_id: currentUserRole,
+            mode: 'live',
+            ...meta,
+          }),
         });
-        setLiveGateVerificationStatus(res.ok ? 'VERIFIED' : 'UNVERIFIED');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.success === false) {
+          setLiveGateVerificationStatus('FAULT');
+          setLastCommandFeedback(data?.error || `Gate command rejected (HTTP ${res.status})`);
+          return;
+        }
+        setLiveServoGateState(target_state);
+        setLiveGateVerificationStatus(data?.verification_status || 'COMPLETE');
+        setLastCommandFeedback(`SET_RELEASE_GATE(${target_state}): ${data?.command_status || 'COMPLETE'} (${meta.command_id})`);
       } catch {
-        setLiveGateVerificationStatus('UNVERIFIED');
+        setLiveGateVerificationStatus('TIMEOUT');
       }
       return;
     }
 
-    if ((demoQuarantineLatched && open) || (demoEmergencyStopped && open)) return;
-    setDemoGateVerificationStatus('COMMANDED');
-    setDemoServoGateState(open ? 'OPEN' : 'CLOSED');
+    if ((demoQuarantineLatched && open) || (demoEmergencyStopped && open)) {
+      setLastCommandFeedback('Gate command blocked: inspection/review latch or E-Stop active.');
+      return;
+    }
+    setDemoGateVerificationStatus('ACCEPTED');
     try {
-      await fetch('/api/station/controller/command?mode=demo', {
+      const res = await fetch('/api/station/controller/command?mode=demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: open ? 'OPEN_GATE' : 'CLOSE_GATE', target: 'GATE', operator_id: currentUserRole, mode: 'demo' }),
+        body: JSON.stringify({
+          action: 'SET_RELEASE_GATE',
+          target: 'GATE',
+          target_state,
+          operator_id: currentUserRole,
+          mode: 'demo',
+          ...meta,
+        }),
       });
-      setTimeout(() => {
-        setDemoGateVerificationStatus('VERIFIED');
-        logAuditEvent('ACTUATOR_VERIFIED_BY_SWITCH', 'SERVO_2_GATE', 'ME-8108', `Gate position ${open ? 'OPEN' : 'CLOSED'} verified by limit switch contact.`);
-      }, 400);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        setDemoGateVerificationStatus('FAULT');
+        setLastCommandFeedback(data?.error || `Gate command ${data?.command_status || 'REJECTED'}`);
+        return;
+      }
+      setDemoServoGateState(target_state);
+      setDemoGateVerificationStatus(data?.verification_status || 'VERIFIED');
+      setLastCommandFeedback(`SET_RELEASE_GATE(${target_state}): ${data?.command_status || 'COMPLETE'} (${meta.command_id})`);
+      logAuditEvent('ACTUATOR_VERIFIED_BY_SWITCH', 'SERVO_2_GATE', 'ME-8108', `SET_RELEASE_GATE ${target_state} (${meta.command_id}) verified by limit switch contact.`);
     } catch {
-      setDemoGateVerificationStatus('UNVERIFIED');
+      setDemoGateVerificationStatus('TIMEOUT');
     }
   };
 
@@ -951,24 +1215,37 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
 
     try {
-      await fetch('/api/station/quarantine/clear', {
+      const res = await fetch('/api/station/quarantine/clear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ inspector_name: inspectorName, badge_number: badgeNumber, disposition, reason_notes: reasonNotes }),
       });
+      const data = await res.json().catch(() => ({}));
 
       setDemoQuarantineLatched(false);
       setDemoQuarantineReason(null);
+      setDemoQuarantineEventId(null);
       setDemoStationState('READY');
       setDemoServoTrayState('CLOSED');
+      setDemoServoGateState('CLOSED');
       setDemoTrayVerificationStatus('VERIFIED');
+      setDemoLatestPolicyDecision({
+        decision: 'AWAITING_CLASSIFICATION',
+        requires_inspection: false,
+        latch_state: 'NONE',
+        tray_action: 'CLOSE_INSPECTION_TRAY',
+        release_gate_action: 'CLOSED_BLOCKED',
+        policy_step: 'e',
+        reason: `Latch cleared by ${inspectorName}; new handling session ${data?.new_session_id || 'started'}.`,
+      });
+      setLastCommandFeedback(`Latch cleared — new handling session ${data?.new_session_id || ''}`);
 
       const targetPart = demoComponents[0];
       logAuditEvent(
-        'QUARANTINE_CLEARED_BY_INSPECTOR',
+        'INSPECTION_LATCH_CLEARED',
         targetPart?.id || 'COMP-TB88-001',
         targetPart?.partNumber || 'TB-8840-HP',
-        `Quarantine cleared by ${inspectorName} (${badgeNumber}). Disposition: ${disposition}. Notes: ${reasonNotes}`
+        `Latch cleared by ${inspectorName} (${badgeNumber}). Disposition: ${disposition}. New session started. Notes: ${reasonNotes}`
       );
 
       setDemoQuarantineRecords(prev =>
@@ -987,40 +1264,71 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const requestComponentRelease = async (): Promise<{ success: boolean; error?: string }> => {
+    const meta = makeCommandMeta();
     if (operatingMode === 'live') {
       if (!liveEsp32Controller.connected) {
-        return { success: false, error: 'Release blocked: No physical ESP32 station controller connected in Live Mode.' };
+        return { success: false, error: 'Release blocked: Controller heartbeat stale or offline (>5.0s limit) in Live Mode.' };
       }
       if (liveQuarantineLatched) {
-        return { success: false, error: `Release blocked: Component is QUARANTINED (${liveQuarantineReason}).` };
+        return { success: false, error: `Release blocked: Station latch active (${liveQuarantineReason}).` };
       }
       if (liveEmergencyStopped) {
         return { success: false, error: 'Release blocked: Physical Emergency Stop is active.' };
       }
-      await actuateServoGate(true);
-      return { success: true };
+      try {
+        const res = await fetch('/api/station/release/request?mode=live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ operator_id: currentUserRole, command_id: meta.command_id, mode: 'live' }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data?.success === false) {
+          return { success: false, error: data?.error || 'Release blocked by backend policy.' };
+        }
+        setLiveServoGateState('OPEN');
+        setLiveGateVerificationStatus(data?.verification_status || 'COMPLETE');
+        return { success: true };
+      } catch (err: any) {
+        return { success: false, error: err?.message || 'Release request failed.' };
+      }
     }
 
     if (demoQuarantineLatched) {
-      return { success: false, error: `Release blocked: Component is QUARANTINED (${demoQuarantineReason}). Requires Quality Inspector sign-off.` };
+      return { success: false, error: `Release blocked: Inspection latch active (${demoQuarantineReason}). Requires Quality Inspector sign-off.` };
     }
     if (demoEmergencyStopped) {
       return { success: false, error: 'Release blocked: Physical Emergency Stop is active.' };
     }
     if (demoIsStale) {
-      return { success: false, error: 'Release blocked: Telemetry is STALE (>5s without packet). Verify gateway.' };
+      return { success: false, error: 'Release blocked: Telemetry is STALE (>5.0s limit). Verify gateway.' };
     }
 
-    await actuateServoGate(true);
-    setDemoStationState('READY');
-    const targetPart = demoComponents[0];
-    logAuditEvent(
-      'OPERATOR_RELEASE_EXECUTED',
-      targetPart?.id || 'COMP-TB88-001',
-      targetPart?.partNumber || 'TB-8840-HP',
-      'Component transit authorized by operator. Release gate opened.'
-    );
-    return { success: true };
+    try {
+      const res = await fetch('/api/station/release/request?mode=demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operator_id: currentUserRole, command_id: meta.command_id, mode: 'demo' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        setLastCommandFeedback(data?.error || 'Release blocked by station policy.');
+        return { success: false, error: data?.error || 'Release blocked by station policy.' };
+      }
+      setDemoServoGateState('OPEN');
+      setDemoGateVerificationStatus(data?.verification_status || 'VERIFIED');
+      setDemoStationState('READY');
+      setLastCommandFeedback(`Release gate opened (${meta.command_id})`);
+      const targetPart = demoComponents[0];
+      logAuditEvent(
+        'OPERATOR_RELEASE_EXECUTED',
+        targetPart?.id || 'COMP-TB88-001',
+        targetPart?.partNumber || 'TB-8840-HP',
+        `Explicit operator release executed (${meta.command_id}). Release gate opened.`
+      );
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Release request error.' };
+    }
   };
 
   const triggerEmergencyStop = () => {
@@ -1090,100 +1398,498 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     logAuditEvent('STATION_SAFETY_RESET', 'STATION_RIG', 'D2-HARDWARE', 'Manual reset executed. Station cleared for monitoring.');
   };
 
-  // Simulation triggers — strictly Demo Mode only
+  // 400 Hz Event-Window Submission & Replay Runner (D2 Spec)
+  const submitEventWindow = async (payload: EventWindowIngestPayload): Promise<EventWindowIngestResponse | null> => {
+    try {
+      const resp = await handlingAiEngine.submitEventWindow(payload);
+      const isReplay = String(resp.model_result?.data_source || payload.data_source || '').toUpperCase() === 'REPLAY';
+
+      const newEvt: HandlingMonitorEvent = {
+        id: resp.event_id,
+        timestamp: new Date().toISOString(),
+        componentId: resp.component_id,
+        partNumber: demoComponents[0]?.partNumber || 'TB-8840-HP',
+        beaconMac: 'C3:44:88:A1:01:92',
+        peakG: Number(resp.features?.peak_accel_g ?? 1.0),
+        peakJerk: Number(resp.features?.jerk_estimate_g_s ?? 0.0),
+        tiltChangeDeg: Number(resp.features?.orientation_change_deg ?? 0.0),
+        durationMs: Math.round(Number(resp.features?.pulse_duration_sec ?? 0) * 1000),
+        rmsVibration: Number(resp.features?.rms_accel_g ?? 0.0),
+        classification: resp.classification,
+        riskLevel:
+          resp.decision === 'INSPECTION_REQUIRED'
+            ? 'CRITICAL'
+            : resp.decision === 'REVIEW_REQUIRED'
+            ? 'MODERATE'
+            : 'LOW',
+        status: resp.quarantine_latched ? 'QUARANTINED' : 'INSPECTED',
+        verificationStatus: resp.tray_action === 'OPEN_INSPECTION_TRAY' ? 'VERIFIED' : 'COMPLETE',
+        aiExplanation: resp.explanation,
+        score: resp.score,
+        uncalibrated: true,
+        modelVersion: resp.model_result?.model_version,
+        modelStatus: resp.model_result?.model_status,
+        dataSource: resp.model_result?.data_source,
+        windowId: resp.window_id,
+        dataAgeSec: resp.model_result?.data_age_sec ?? 0,
+        decision: resp.decision,
+        latencyMs: resp.latency_ms,
+        replay: isReplay,
+        commands: resp.commands,
+        frames: resp.frames,
+        cameraResult: resp.camera_result,
+        cameraConfidence: resp.camera_confidence,
+        finalDisposition: resp.final_disposition,
+        latencies: resp.latencies,
+        ruleResult: resp.rule_result,
+      };
+
+      if (operatingMode === 'demo') {
+        setDemoLatestModelResult(resp.model_result);
+        setDemoLatestPolicyDecision(resp.policy_decision);
+        setDemoActiveWindowId(resp.window_id);
+        setDemoDataAgeSec(resp.model_result?.data_age_sec ?? 0);
+        setDemoDataSource(resp.model_result?.data_source || 'SYNTHETIC');
+        setDemoHandlingEvents(prev => [newEvt, ...prev.filter(e => e.id !== newEvt.id)]);
+
+        if (resp.quarantine_latched) {
+          setDemoQuarantineLatched(true);
+          setDemoQuarantineReason(resp.explanation);
+          setDemoQuarantineEventId(resp.event_id);
+          setDemoStationState((resp.decision as StationOperationalState) || 'INSPECTION_REQUIRED');
+          setDemoServoGateState('CLOSED');
+          if (resp.tray_action === 'OPEN_INSPECTION_TRAY') {
+            setDemoServoTrayState('OPEN');
+            setDemoTrayVerificationStatus('VERIFIED');
+          }
+          setDemoGateVerificationStatus('VERIFIED');
+        } else if (resp.decision === 'ELIGIBLE_FOR_RELEASE') {
+          setDemoStationState('ELIGIBLE_FOR_RELEASE');
+          // Gate opens only on verified release checks or operator request
+          setDemoServoGateState('CLOSED');
+        }
+
+        if (resp.decision === 'INSPECTION_REQUIRED') {
+          const newAlert: SystemAlert = {
+            id: `ALT-WIN-${Date.now().toString().slice(-4)}`,
+            timestamp: new Date().toISOString(),
+            severity: 'Critical',
+            type: 'Unusual Handling Detected',
+            componentId: resp.component_id,
+            message: 'Unusual handling detected — inspection required.',
+            acknowledged: false,
+            recommendedAction: `Window ${resp.window_id} latched INSPECTION_REQUIRED. Tray verified open for inspection.`,
+          };
+          setDemoAlerts(prev => [newAlert, ...prev]);
+        }
+
+        logAuditEvent(
+          'EVENT_WINDOW_CLASSIFIED',
+          resp.component_id,
+          demoComponents[0]?.partNumber || 'TB-8840-HP',
+          `Window ${resp.window_id} (${resp.model_result?.data_source}) -> Model: ${resp.classification} (uncalibrated score=${resp.score ?? 'null'}), Policy: ${resp.decision}, Latency: ${resp.latency_ms}ms.`
+        );
+      } else {
+        setLiveLatestModelResult(resp.model_result);
+        setLiveLatestPolicyDecision(resp.policy_decision);
+        setLiveActiveWindowId(resp.window_id);
+        setLiveDataAgeSec(resp.model_result?.data_age_sec ?? 0);
+        setLiveHandlingEvents(prev => [newEvt, ...prev.filter(e => e.id !== newEvt.id)]);
+      }
+
+      return resp;
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Event window ingest failed.');
+      return null;
+    }
+  };
+
+  // Part C1-C5 Camera Service & Automatic Inspection
+  const refreshCameraStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/camera/status');
+      const data = await res.json();
+      if (data?.camera) {
+        setCameraStatus(data.camera);
+        if (data.camera.latest_inspection_result) {
+          setLatestCameraInspection(data.camera.latest_inspection_result);
+        }
+      }
+    } catch {
+      // ignore camera status error
+    }
+  }, []);
+
+  const configureCamera = async (cfg: {
+    source?: string;
+    usb_device_index?: number;
+    stream_url?: string;
+    simulated_scenario?: string;
+    camera_online?: boolean;
+  }) => {
+    try {
+      const res = await fetch('/api/camera/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cfg),
+      });
+      const data = await res.json();
+      if (data?.camera) {
+        setCameraStatus(data.camera);
+        setLastCommandFeedback(`Camera configured: ${data.camera.source} (${data.camera.source_type})`);
+      }
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Failed to configure camera');
+    }
+  };
+
+  const captureCameraReference = async () => {
+    try {
+      const compId = components[0]?.id || 'COMP-TB88-001';
+      const res = await fetch('/api/camera/reference', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ component_id: compId }),
+      });
+      const data = await res.json();
+      if (data?.status === 'SUCCESS') {
+        setLastCommandFeedback(`Reference frame captured (SHA-256: ${String(data.reference_frame?.sha256 || '').slice(0, 12)}...)`);
+        await refreshCameraStatus();
+      } else {
+        setLastCommandFeedback(data?.error || 'Failed to capture reference frame.');
+      }
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Camera reference capture failed.');
+    }
+  };
+
+  const runCameraInspection = async (opts?: {
+    event_id?: string;
+    operator_confirmed?: boolean;
+    scenario_override?: string;
+  }): Promise<CameraInspectionResult | null> => {
+    try {
+      const res = await fetch('/api/camera/inspect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          event_id: opts?.event_id || quarantineEventId || activeWindowId || undefined,
+          component_id: components[0]?.id || 'COMP-TB88-001',
+          interval_sec: 0.25,
+          operator_confirmed: Boolean(opts?.operator_confirmed),
+          scenario_override: opts?.scenario_override,
+        }),
+      });
+      const data: CameraInspectionResult = await res.json();
+      setLatestCameraInspection(data);
+      if (data.auto_released) {
+        if (operatingMode === 'demo') {
+          setDemoQuarantineLatched(false);
+          setDemoQuarantineReason(null);
+          setDemoServoTrayState('CLOSED');
+          setDemoServoGateState('OPEN');
+          setDemoStationState('READY');
+        }
+        setLastCommandFeedback(
+          data.auto_release_log_message || 'AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision'
+        );
+        logAuditEvent(
+          'AUTO_RELEASE_AFTER_CAMERA_PASS',
+          data.component_id || 'COMP-TB88-001',
+          demoComponents[0]?.partNumber || 'TB-8840-HP',
+          data.auto_release_log_message || 'AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision'
+        );
+      } else {
+        setLastCommandFeedback(
+          data.exception_raised || (data.blocking_reasons && data.blocking_reasons[0]) || 'Camera inspection held component.'
+        );
+        logAuditEvent(
+          'CAMERA_INSPECTION_HOLD',
+          data.component_id || 'COMP-TB88-001',
+          demoComponents[0]?.partNumber || 'TB-8840-HP',
+          `Camera decision=${data.decision} (quality=${data.image_quality}, conf=${data.confidence}). Held in quarantine.`
+        );
+      }
+      await refreshCameraStatus();
+      return data;
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Camera inspection failed.');
+      return null;
+    }
+  };
+
+  // Part A4: Collection Mode & Retrain
+  const recordCollectionWindow = async (
+    prompt: CollectionPrompt,
+    metadata?: {
+      operator?: string;
+      orientation?: string;
+      session?: string;
+      hardware_revision?: string;
+      mounting?: string;
+    }
+  ): Promise<{ success: boolean; run?: any; error?: string }> => {
+    try {
+      const nowMs = Date.now();
+      const samples = Array.from({ length: 800 }, (_, i) => {
+        let x = 0.01;
+        let y = 0.01;
+        let z = 1.0;
+        if (prompt === 'padded jolt' && i >= 200 && i <= 216) {
+          const decay = Math.exp(-0.18 * (i - 200));
+          z = 1.0 + 2.2 * decay;
+          x = 0.35 * decay;
+        } else if (prompt === 'rough handling' && (i === 210 || i === 290 || i === 370 || i === 450)) {
+          z = 2.05;
+          x = 0.55;
+        }
+        return {
+          seq: i,
+          timestamp: nowMs - (800 - i) * 2.5,
+          x: Number(x.toFixed(4)),
+          y: Number(y.toFixed(4)),
+          z: Number(z.toFixed(4)),
+          clipped: false,
+        };
+      });
+
+      const res = await fetch('/api/collection/record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          operator: metadata?.operator || currentUserRole,
+          orientation: metadata?.orientation || '0-deg-nominal',
+          session: metadata?.session || `COL-SESS-${new Date().toISOString().slice(0, 10)}`,
+          hardware_revision: metadata?.hardware_revision || 'D2-REV2',
+          mounting: metadata?.mounting || 'foam-lined-case',
+          sample_rate_hz: 400,
+          accel_range_g: 16.0,
+          unit: 'g',
+          data_source: operatingMode === 'live' ? 'LIVE_HARDWARE' : 'SIMULATED_COLLECTION',
+          samples,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || data?.status === 'ERROR') {
+        return { success: false, error: data?.error || 'Failed to record collection run.' };
+      }
+      const listRes = await fetch('/api/collection/runs');
+      const listJson = await listRes.json().catch(() => null);
+      if (listJson && Array.isArray(listJson.runs)) {
+        setCollectionRuns(listJson.runs);
+      }
+      setLastCommandFeedback(`Recorded 400 Hz collection run ${data.run_id} (${data.label})`);
+      return { success: true, run: data };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Collection record error.' };
+    }
+  };
+
+  const retrainFromCollections = async () => {
+    try {
+      const res = await fetch('/api/collection/retrain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.recommended_automation_mode) {
+        setAutomationMode(data.recommended_automation_mode);
+      }
+      setLastCommandFeedback(
+        data?.status === 'SUCCESS'
+          ? `Retrained model ${data.model_version} (mode=${data.recommended_automation_mode})`
+          : `Retrain evaluated: ${data.recommended_automation_mode || data.status} (${data.warning || data.error || ''})`
+      );
+      return data;
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Retrain failed.');
+      return { status: 'ERROR', error: err?.message };
+    }
+  };
+
+  // Part D3 & D4: Scripted Cycles & Fault Injection
+  const runScriptedCycle = async (cycles: 1 | 10): Promise<ScriptedCycleReport | null> => {
+    try {
+      const res = await fetch('/api/station/scripted-cycle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cycles, interval_sec: 0.0 }),
+      });
+      const data: ScriptedCycleReport = await res.json();
+      setScriptedCycleReport(data);
+      setLastCommandFeedback(
+        `Scripted Cycle Suite: ${data.passed_cycles}/${data.total_cycles} passed (${data.total_duration_ms}ms)`
+      );
+      await refreshCameraStatus();
+      return data;
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Scripted cycle run failed.');
+      return null;
+    }
+  };
+
+  const runFaultInjection = async (faultId?: string): Promise<FaultInjectionReport | null> => {
+    try {
+      const res = await fetch('/api/station/fault-injection/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(faultId ? { fault_id: faultId } : {}),
+      });
+      const data: FaultInjectionReport = await res.json();
+      setFaultInjectionReport(data);
+      setLastCommandFeedback(
+        `Fault Injection Suite: ${data.passed_count}/${data.total_faults} checks passed (${data.total_duration_ms}ms)`
+      );
+      return data;
+    } catch (err: any) {
+      setLastCommandFeedback(err?.message || 'Fault injection run failed.');
+      return null;
+    }
+  };
+
+  const runReplayWindow = async (windowIdOrItem: string | ReplayWindowItem): Promise<EventWindowIngestResponse | null> => {
+    if (operatingMode !== 'demo') return null;
+    const item =
+      typeof windowIdOrItem === 'string'
+        ? replayWindows.find(
+            (w) =>
+              w.window_id === windowIdOrItem ||
+              w.event_id === windowIdOrItem ||
+              w.sequence_id === windowIdOrItem
+          )
+        : windowIdOrItem;
+    if (!item) return null;
+
+    setIsReplayActive(true);
+    setActiveReplayMeta(item);
+
+    let samplesToSubmit = item.samples && item.samples.length > 0 ? item.samples : [];
+    if (samplesToSubmit.length === 0) {
+      const label = String(item.true_label || item.label || 'NORMAL_HANDLING').toUpperCase();
+      const peakTarget = item.features && item.features.length > 0 ? Math.max(1.0, item.features[0]) : label === 'IMPACT' ? 3.8 : label === 'REPEATED_ROUGH_HANDLING' ? 2.4 : 1.05;
+      const nowMs = Date.now();
+      samplesToSubmit = Array.from({ length: 800 }, (_, i) => {
+        let x = 0.01;
+        let y = 0.01;
+        let z = 1.0;
+        if (label === 'IMPACT' && i >= 200 && i <= 216) {
+          const decay = Math.exp(-0.18 * (i - 200));
+          z = 1.0 + (peakTarget - 1.0) * decay;
+          x = 0.25 * decay;
+        } else if (label === 'REPEATED_ROUGH_HANDLING' && (i === 210 || i === 270 || i === 330 || i === 390 || i === 450)) {
+          z = peakTarget;
+          x = 0.65;
+          y = 0.45;
+        }
+        return {
+          seq: i + 1,
+          timestamp: new Date(nowMs - (800 - i) * 2.5).toISOString(),
+          x: Number(x.toFixed(4)),
+          y: Number(y.toFixed(4)),
+          z: Number(z.toFixed(4)),
+          clipped: false,
+        };
+      });
+    }
+
+    // Visualize sample trace on telemetry chart
+    const visualSamples: AccelSample[] = samplesToSubmit.slice(0, 60).map((s, idx) => {
+      const mag = Math.sqrt(s.x * s.x + s.y * s.y + s.z * s.z);
+      return {
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        totalG: Number(mag.toFixed(3)),
+        jerk: idx === 0 ? 0 : Number((Math.abs(mag - 1.0) * 10).toFixed(2)),
+        pitch: 0,
+        roll: 0,
+        timestamp: Date.now() - (60 - idx) * 3,
+        isClipped: Boolean(s.clipped || Math.abs(s.x) >= 15.9 || Math.abs(s.y) >= 15.9 || Math.abs(s.z) >= 15.9),
+      };
+    });
+    if (visualSamples.length > 0) {
+      setDemoTelemetrySamples(visualSamples);
+    }
+
+    const baseId = item.event_id || item.window_id || item.sequence_id || 'REPLAY';
+    const uniqueSuffix = Date.now().toString(36).toUpperCase();
+    return submitEventWindow({
+      component_id: item.component_id || 'COMP-TB88-001',
+      session_id: item.session_id || 'REPLAY-SESS',
+      event_id: `${baseId}-${uniqueSuffix}`,
+      window_id: item.window_id || baseId,
+      sample_rate_hz: item.sample_rate_hz || 400,
+      accel_range_g: item.accel_range_g || 16,
+      unit: 'g',
+      data_source: 'REPLAY',
+      sequence_numbers: item.sequence_numbers,
+      timestamps: item.timestamps,
+      clipping_flags: item.clipping_flags,
+      samples: samplesToSubmit,
+    });
+  };
+
+  // Simulation triggers — strictly Demo Mode only (400 Hz complete synthetic window submission)
   const simulateHandlingShock = (severity: 'routine' | 'moderate' | 'critical') => {
     if (operatingMode !== 'demo') return;
 
-    const now = Date.now();
-    const peak = severity === 'critical' ? 2.85 : severity === 'moderate' ? 1.95 : 1.15;
-    const jerk = severity === 'critical' ? 15.4 : severity === 'moderate' ? 8.2 : 2.4;
-    const tilt = severity === 'critical' ? 34 : severity === 'moderate' ? 18 : 4;
+    setIsReplayActive(false);
+    setActiveReplayMeta(null);
 
-    const sample = handlingAiEngine.addSample(peak * 0.6, peak * 0.4, peak * 0.7, now);
-    setDemoTelemetrySamples(prev => [...prev.slice(-49), sample]);
+    const sampleCount = 800;
+    const peak = severity === 'critical' ? 2.95 : severity === 'moderate' ? 2.15 : 1.06;
+    const nowMs = Date.now();
+    const samples: Array<{ seq: number; timestamp: string; x: number; y: number; z: number; clipped: boolean }> = [];
+    const previewChart: AccelSample[] = [];
+
+    for (let i = 0; i < sampleCount; i++) {
+      let x = (Math.random() - 0.5) * 0.04;
+      let y = (Math.random() - 0.5) * 0.04;
+      let z = 1.0 + (Math.random() - 0.5) * 0.04;
+      if (severity === 'critical' && i >= 210 && i <= 225) {
+        x = peak * 0.65;
+        y = peak * 0.45;
+        z = peak * 0.60;
+      } else if (severity === 'moderate' && (i === 210 || i === 250 || i === 290 || i === 330 || i === 370)) {
+        x = 1.35;
+        y = 1.05;
+        z = 1.55;
+      }
+      const ts = new Date(nowMs - (sampleCount - i) * 2.5).toISOString();
+      samples.push({ seq: i + 1, timestamp: ts, x: Number(x.toFixed(4)), y: Number(y.toFixed(4)), z: Number(z.toFixed(4)), clipped: false });
+      if (i % 16 === 0 || (i >= 208 && i <= 230)) {
+        const totalG = Math.sqrt(x * x + y * y + z * z);
+        previewChart.push({
+          x,
+          y,
+          z,
+          totalG: Number(totalG.toFixed(3)),
+          jerk: i >= 210 && i <= 225 ? 15.4 : 1.2,
+          pitch: 0,
+          roll: 0,
+          timestamp: nowMs - (sampleCount - i) * 2.5,
+        });
+      }
+    }
+    setDemoTelemetrySamples(previewChart.slice(-50));
 
     const activePart = demoComponents[0];
-    const newEvent: HandlingMonitorEvent = {
-      id: `HE-${Date.now().toString().slice(-4)}`,
-      timestamp: new Date().toISOString().replace('T', ' ').slice(0, 16),
-      componentId: activePart?.id || 'COMP-TB88-001',
-      partNumber: activePart?.partNumber || 'TB-8840-HP',
-      beaconMac: 'C3:44:88:A1:01:92',
-      peakG: peak,
-      peakJerk: jerk,
-      tiltChangeDeg: tilt,
-      durationMs: severity === 'critical' ? 240 : 120,
-      rmsVibration: peak * 0.22,
-      classification: severity === 'critical' ? 'IMPACT' : severity === 'moderate' ? 'REPEATED_ROUGH_HANDLING' : 'NORMAL_HANDLING',
-      riskLevel: severity === 'critical' ? 'CRITICAL' : severity === 'moderate' ? 'MODERATE' : 'LOW',
-      status: severity === 'critical' ? 'QUARANTINED' : 'INSPECTED',
-      verificationStatus: 'VERIFIED',
-      aiExplanation:
-        severity === 'critical'
-          ? `Critical handling breach: ${peak}G peak shock detected on padded surface. Inspection tray opened. Gate locked. Quarantine latched.`
-          : severity === 'moderate'
-          ? `Moderate handling roughness: ${peak}G vibration. Advise NDT check.`
-          : `Nominal handling pattern: ${peak}G within routine transit limits. Case eligible for release.`,
-    };
+    const eventId = `EVT-SIM-${Date.now().toString(36).toUpperCase()}`;
+    const windowId = `WIN-SYN-${Date.now().toString(36).toUpperCase()}`;
 
-    setDemoHandlingEvents(prev => [newEvent, ...prev]);
-
-    if (severity === 'critical') {
-      setDemoQuarantineLatched(true);
-      setDemoQuarantineReason(`Peak Shock Breach (${peak}G, Jerk ${jerk}G/s)`);
-      setDemoQuarantineEventId(newEvent.id);
-      setDemoStationState('QUARANTINED');
-      setDemoServoGateState('CLOSED');
-      setDemoServoTrayState('OPEN');
-      setDemoTrayVerificationStatus('VERIFIED');
-      setDemoGateVerificationStatus('VERIFIED');
-
-      const newQuarantine: QuarantineRecord = {
-        id: `QR-${Date.now().toString().slice(-4)}`,
-        componentId: newEvent.componentId,
-        partNumber: newEvent.partNumber,
-        serialNumber: activePart?.serialNumber || 'SN-TB-001',
-        quarantineDate: newEvent.timestamp,
-        reason: 'Handling damage',
-        status: 'Quarantined',
-        detectionSource: 'RFID Gateway Interlock',
-        quarantineLocation: 'Inspection Diverter Tray Bay 1',
-        quarantinedBy: 'Station Deterministic Rules Engine',
-        requiresMrbReview: true,
-      };
-      setDemoQuarantineRecords(prev => [newQuarantine, ...prev]);
-
-      const newAlert: SystemAlert = {
-        id: `ALT-${Date.now().toString().slice(-4)}`,
-        timestamp: newEvent.timestamp,
-        severity: 'Critical',
-        type: 'Shock Threshold Breach',
-        componentId: newEvent.componentId,
-        message: `Critical shock breach: ${peak}G registered on ${newEvent.partNumber}. Diverter tray opened. Release locked.`,
-        acknowledged: false,
-        recommendedAction: 'Quarantine latched. AS9100 Certified Inspector review & sign-off required.',
-      };
-      setDemoAlerts(prev => [newAlert, ...prev]);
-
-      addWorkOrder({
-        componentId: newEvent.componentId,
-        partNumber: newEvent.partNumber,
-        title: `Mandatory NDT Inspection - Shock Breach (${peak}G)`,
-        type: 'Inspection',
-        priority: 'High',
-        description: `Automated quarantine issued after ${peak}G shock event on padded test rig. Conduct fluorescent penetrant and dimensional verification before disposition.`,
-      });
-    } else {
-      setDemoServoTrayState('CLOSED');
-      setDemoServoGateState('CLOSED');
-    }
-
-    logAuditEvent(
-      'HANDLING_EVENT_RECORDED',
-      newEvent.componentId,
-      newEvent.partNumber,
-      `Peak G: ${peak}, Jerk: ${jerk}, Classification: ${newEvent.classification}. Deterministic result: ${severity === 'critical' ? 'QUARANTINE_LATCHED' : 'NOMINAL'}`
-    );
+    void submitEventWindow({
+      component_id: activePart?.id || 'COMP-TB88-001',
+      session_id: 'DEMO-SYNTHETIC-SESSION',
+      event_id: eventId,
+      window_id: windowId,
+      sample_rate_hz: 400,
+      accel_range_g: 16,
+      unit: 'g',
+      data_source: 'SYNTHETIC',
+      samples,
+    });
   };
 
   const simulateStaleTelemetry = (enableStale: boolean) => {
@@ -1200,14 +1906,14 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         severity: 'WARNING',
         type: 'Stale Telemetry Warning',
         componentId: 'BEACON_C344',
-        message: 'No packet received from KKM S5 beacon for > 5.0 seconds. Safe lock engaged.',
+        message: 'No packet received from KKM S5 beacon for > 5.0 seconds. Release gate blocked.',
         acknowledged: false,
         recommendedAction: 'Check beacon battery and gateway line-of-sight.',
       };
       setDemoAlerts(prev => [newAlert, ...prev]);
     } else {
       setDemoPacketAgeSec(0.4);
-      setDemoStationState(demoQuarantineLatched ? 'QUARANTINED' : 'READY');
+      setDemoStationState(demoQuarantineLatched ? 'INSPECTION_REQUIRED' : 'READY');
     }
   };
 
@@ -1231,17 +1937,19 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         ...prev.filter(m => m.beaconMac !== mac),
         {
           beaconMac: mac,
+          enabled: true,
           componentId,
           componentName: name,
           partNumber,
-          material: 'Aerospace Grade Component',
-          spec: 'AS9100 Rev D',
+          material: 'Instrumented Dummy Case',
+          spec: 'D2 Handling Rig Mapped Beacon',
           batteryPercent: 94,
           rssi: -65,
           lastSeenMs: Date.now(),
           packetAgeSec: 0.4,
           isStale: false,
           sampleRateHz: 2.5,
+          lowRateWarning: 'short impact peaks may be missed; inspection-grade decision unavailable',
         },
       ]);
 
@@ -1333,6 +2041,11 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const servoGateState = operatingMode === 'demo' ? demoServoGateState : liveServoGateState;
   const trayVerificationStatus = operatingMode === 'demo' ? demoTrayVerificationStatus : liveTrayVerificationStatus;
   const gateVerificationStatus = operatingMode === 'demo' ? demoGateVerificationStatus : liveGateVerificationStatus;
+  const latestModelResult = operatingMode === 'demo' ? demoLatestModelResult : liveLatestModelResult;
+  const latestPolicyDecision = operatingMode === 'demo' ? demoLatestPolicyDecision : liveLatestPolicyDecision;
+  const activeWindowId = operatingMode === 'demo' ? demoActiveWindowId : liveActiveWindowId;
+  const dataAgeSec = operatingMode === 'demo' ? demoDataAgeSec : liveDataAgeSec;
+  const dataSource = operatingMode === 'demo' ? (isReplayActive ? 'REPLAY' : demoDataSource) : 'LIVE';
 
   // Derived Pipeline Status per mode
   const stationPipeline: StationHardwarePipeline =
@@ -1475,7 +2188,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       lotNumber: comp.lotNumber || 'LOT-2026-D2',
       category: comp.category || 'Propulsion & Turbomachinery',
       material: comp.material || 'Titanium Ti-6Al-4V Grade 5',
-      specifications: comp.specifications || 'AS9100 Rev D Specification',
+      specifications: comp.specifications || 'D2 Handling Rig Profile',
       weightKg: comp.weightKg || 1.85,
       status: comp.status || 'Available',
       lifecycleStage: comp.lifecycleStage || 'Inspection',
@@ -1652,12 +2365,37 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         servoGateState,
         trayVerificationStatus,
         gateVerificationStatus,
+        latestModelResult,
+        latestPolicyDecision,
+        activeWindowId,
+        dataAgeSec,
+        dataSource,
+        replayWindows,
+        isReplayActive: operatingMode === 'demo' ? isReplayActive : false,
+        activeReplayMeta: operatingMode === 'demo' ? activeReplayMeta : null,
+        lastCommandFeedback,
+        automationMode,
+        cameraStatus,
+        latestCameraInspection,
+        refreshCameraStatus,
+        configureCamera,
+        captureCameraReference,
+        runCameraInspection,
+        collectionRuns,
+        recordCollectionWindow,
+        retrainFromCollections,
+        scriptedCycleReport,
+        runScriptedCycle,
+        faultInjectionReport,
+        runFaultInjection,
         clearQuarantineByInspector,
         requestComponentRelease,
         triggerEmergencyStop,
         resetStationSafety,
         actuateServoTray,
         actuateServoGate,
+        submitEventWindow,
+        runReplayWindow,
         simulateHandlingShock,
         simulateStaleTelemetry,
         beaconMappings,

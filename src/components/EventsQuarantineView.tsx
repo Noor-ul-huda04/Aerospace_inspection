@@ -7,6 +7,7 @@ import {
   Lock,
   CheckCircle2,
   Activity,
+  Download,
 } from 'lucide-react';
 import { EventDetailModal } from './station/EventDetailModal';
 import { InspectorClearanceModal } from './station/InspectorClearanceModal';
@@ -56,10 +57,10 @@ export const EventsQuarantineView: React.FC = () => {
                 )}
               </div>
               <p className="text-xs text-rose-800 dark:text-rose-200 mt-0.5">
-                {quarantineReason || 'Critical threshold breach recorded. Release gate locked shut, diverter tray deployed.'}
+                {quarantineReason || 'Unusual handling detected — inspection required. Release gate locked shut, diverter tray deployed.'}
               </p>
               <p className="text-[11px] text-rose-700 dark:text-rose-300/80 mt-1">
-                AS9100 Rev D Mandate: Zero autonomous self-clearing. Requires signed Quality Inspector disposition.
+                Unusual handling detected — inspection required. Station latch clears only via Inspector clearance (Policy Step e).
               </p>
             </div>
           </div>
@@ -145,12 +146,12 @@ export const EventsQuarantineView: React.FC = () => {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
-                <th className="py-2.5 px-3">Event ID</th>
-                <th className="py-2.5 px-3">Timestamp</th>
+                <th className="py-2.5 px-3">Event / Window ID</th>
+                <th className="py-2.5 px-3">Timestamp / Age</th>
                 <th className="py-2.5 px-3">Component / Part</th>
-                <th className="py-2.5 px-3">Classification</th>
-                <th className="py-2.5 px-3 text-right">Peak G</th>
-                <th className="py-2.5 px-3 text-right">Jerk (G/s)</th>
+                <th className="py-2.5 px-3">Model Result (Uncalibrated)</th>
+                <th className="py-2.5 px-3">Policy Decision</th>
+                <th className="py-2.5 px-3 text-right">Peak G / Jerk</th>
                 <th className="py-2.5 px-3">Switch Status</th>
                 <th className="py-2.5 px-3">Resolution</th>
                 <th className="py-2.5 px-3 text-right">Actions</th>
@@ -168,9 +169,24 @@ export const EventsQuarantineView: React.FC = () => {
               ) : (
                 filteredEvents.map((evt: HandlingMonitorEvent) => (
                   <tr key={evt.id} className="hover:bg-slate-50 dark:hover:bg-slate-850/50 transition-colors">
-                    <td className="py-2.5 px-3 text-sky-600 dark:text-sky-400 font-bold">{evt.id}</td>
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sky-600 dark:text-sky-400 font-bold">{evt.id}</span>
+                        {evt.replay && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 text-[9px] font-bold">
+                            REPLAY
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Win: {evt.windowId || evt.id} · Src: {evt.dataSource || (evt.replay ? 'REPLAY' : 'SYNTHETIC')}
+                      </div>
+                    </td>
                     <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 text-[11px]">
-                      {new Date(evt.timestamp).toLocaleTimeString()}
+                      <div>{new Date(evt.timestamp).toLocaleTimeString()}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Age: {evt.dataAgeSec !== undefined ? `${evt.dataAgeSec.toFixed(2)}s` : '0.00s'}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3 font-sans">
                       <div className="font-mono text-slate-900 dark:text-slate-200 font-semibold">{evt.componentId}</div>
@@ -181,19 +197,28 @@ export const EventsQuarantineView: React.FC = () => {
                         className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
                           evt.classification === 'IMPACT' || evt.riskLevel === 'CRITICAL'
                             ? 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800'
-                            : evt.classification === 'REPEATED_ROUGH_HANDLING'
+                            : evt.classification === 'REPEATED_ROUGH_HANDLING' || evt.classification === 'REVIEW_REQUIRED'
                             ? 'bg-amber-100 text-amber-800 border border-amber-300 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800'
                             : 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
                         }`}
                       >
                         {evt.classification}
                       </span>
+                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-1">
+                        {evt.modelVersion || 'd2_rf_v2.0.0'} ·{' '}
+                        {evt.score !== null && evt.score !== undefined
+                          ? `uncalibrated score: ${evt.score.toFixed(2)}`
+                          : evt.modelStatus || 'score unavailable'}
+                      </div>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-bold text-slate-900 dark:text-slate-200">
-                      {evt.peakG.toFixed(2)}G
+                    <td className="py-2.5 px-3 font-sans">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700">
+                        {evt.decision || (evt.riskLevel === 'CRITICAL' ? 'INSPECTION_REQUIRED' : 'ELIGIBLE_FOR_RELEASE')}
+                      </span>
                     </td>
-                    <td className="py-2.5 px-3 text-right text-slate-700 dark:text-slate-300">
-                      {evt.peakJerk.toFixed(1)}
+                    <td className="py-2.5 px-3 text-right">
+                      <div className="font-bold text-slate-900 dark:text-slate-200">{evt.peakG.toFixed(2)} g</div>
+                      <div className="text-[10px] text-slate-500">{evt.peakJerk.toFixed(1)} g/s</div>
                     </td>
                     <td className="py-2.5 px-3 font-sans">
                       <span
@@ -223,13 +248,25 @@ export const EventsQuarantineView: React.FC = () => {
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-sans">
-                      <button
-                        onClick={() => setSelectedEvent(evt)}
-                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs rounded border inline-flex items-center gap-1 transition-colors cursor-pointer"
-                      >
-                        <Eye className="w-3 h-3 text-sky-600 dark:text-sky-400" />
-                        Details
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <a
+                          href={`/api/station/events/${encodeURIComponent(evt.id)}/report.pdf`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs rounded border inline-flex items-center gap-1 transition-colors"
+                          title="Download D2 Event PDF Report"
+                        >
+                          <Download className="w-3 h-3 text-cyan-600 dark:text-cyan-400" />
+                          PDF
+                        </a>
+                        <button
+                          onClick={() => setSelectedEvent(evt)}
+                          className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs rounded border inline-flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                          Details
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Settings,
   Lock,
+  ShieldAlert,
 } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
@@ -39,7 +40,12 @@ export const Sidebar: React.FC = () => {
         color: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
       };
     }
-    if (stationState === 'QUARANTINED' || quarantineLatched) {
+    if (
+      stationState === 'QUARANTINED' ||
+      stationState === 'INSPECTION_REQUIRED' ||
+      stationState === 'REVIEW_REQUIRED' ||
+      quarantineLatched
+    ) {
       return {
         text: 'LOCK',
         color: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
@@ -102,6 +108,13 @@ export const Sidebar: React.FC = () => {
       id: 'reports',
       label: 'Audit & Reports',
       icon: FileCheck2,
+    },
+    {
+      id: 'fault_injection',
+      label: 'Fault Injection',
+      icon: ShieldAlert,
+      badge: '12',
+      badgeColor: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
     },
     {
       id: 'settings',
@@ -187,7 +200,7 @@ export const Sidebar: React.FC = () => {
             </div>
             <div className="text-[10px] text-slate-500">
               {currentUserRole === 'Quality Inspector'
-                ? 'Authorized for AS9100 QA sign-off'
+                ? 'Authorized to inspect & clear latch'
                 : currentUserRole === 'Operator'
                 ? 'Authorized for release requests'
                 : 'Full station configuration access'}

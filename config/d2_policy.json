@@ -1,12 +1,24 @@
 {
   "system_name": "D2 Aerospace Component Handling Inspection Demonstration Rig",
-  "disclaimer": "Demonstration system, not a certified aerospace safety system.",
+  "disclaimer": "Demonstration design, not a certified aerospace inspection or safety system.",
   "model_version": "d2_rf_v2.0.0",
+  "data_source": "SYNTHETIC",
   "classes": [
     "NORMAL_HANDLING",
     "IMPACT",
     "REPEATED_ROUGH_HANDLING"
   ],
+  "high_rate_capture": {
+    "sample_rate_hz": 400,
+    "window_samples": 800,
+    "pre_trigger_samples": 200,
+    "post_trigger_samples": 600,
+    "min_valid_samples": 100,
+    "accel_range_g": 16.0,
+    "clipping_threshold_g": 15.9,
+    "unit": "g",
+    "validation_note": "Sensor range (accel_range_g) and sample rate (sample_rate_hz) must be validated after padded-jolt trials on physical hardware."
+  },
   "decision_thresholds": {
     "routine_handling_max_g": 1.40,
     "moderate_shock_threshold_g": 1.80,
@@ -23,25 +35,53 @@
     "accel_range_g": 16.0,
     "clipping_threshold_g": 15.9,
     "max_jerk_g_per_sec": 50.0,
-    "min_battery_percent_warning": 20
+    "min_battery_percent_warning": 20,
+    "unit": "g"
   },
   "timing_limits": {
+    "timing_note": "All timing limits must be validated on the real ESP32, GAO 217030, and high-rate accelerometer devices; actuator_verification_timeout_sec is set from measured worst-case MG996R travel plus margin.",
     "stale_telemetry_threshold_sec": 5.0,
+    "controller_heartbeat_timeout_sec": 5.0,
+    "watchdog_timeout_ms": 2500,
+    "actuator_worst_case_travel_sec": 1.5,
+    "actuator_margin_sec": 1.5,
     "actuator_verification_timeout_sec": 3.0,
-    "controller_heartbeat_timeout_sec": 2.0,
     "command_expiry_sec": 10.0,
-    "watchdog_timeout_ms": 2500
+    "window_to_command_target_sec": 3.0
+  },
+  "camera_inspection": {
+    "source": "SIMULATED",
+    "usb_device_index": 0,
+    "stream_url": "",
+    "frames_per_inspection": 3,
+    "frame_interval_sec": 1.0,
+    "max_quality_retries": 2,
+    "min_confidence": 0.90,
+    "AUTO_RELEASE_AFTER_INSPECTION": true,
+    "REQUIRE_OPERATOR_CONFIRM": false,
+    "auto_release_log_message": "AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision"
+  },
+  "messages": {
+    "flagged_event": "Unusual handling detected — inspection required.",
+    "low_rate_mode": "short impact peaks may be missed; inspection-grade decision unavailable",
+    "baseline_rule": "baseline rule, not learned AI",
+    "model_unavailable": "Trained model bundle unavailable — review required.",
+    "no_visible_anomaly": "no visible anomaly detected",
+    "visible_anomaly_candidates": "visible anomaly candidates"
   },
   "hardware": {
     "ble_nodes": 1,
     "beacon_model": "KKM S5 / W8 Waterproof Sensor Beacon",
+    "low_rate_mode_label": "short impact peaks may be missed; inspection-grade decision unavailable",
+    "high_rate_source": "BLE high-rate accelerometer node or ESP32-attached buffered accelerometer (400 Hz)",
     "gateway_model": "GAO 217030 BLE Gateway",
     "station_controller": "ESP32-WROOM-32 with PCA9685 PWM Driver",
     "servos": 2,
-    "servo_model": "MG996R Metal Gear High-Torque Servos (PWM 50Hz, to be verified)",
+    "servo_model": "MG996R Metal Gear High-Torque Servos (PWM 50Hz, switch-verified)",
     "position_switches": 2,
     "switch_model": "ME-8108 Roller Lever Rotary Limit Switches",
     "estop_hardware": "Latching Push-Pull Emergency Stop (1NO+1NC) + Manual Reset",
+    "camera_hardware": "1x USB Camera on Station PC (supports IP/ESP32-CAM URL & Simulated Source)",
     "test_surface": "Neoprene Padded Test Surface (0.75 x 0.55 m Guarded Rig)",
     "enclosure": "Foam-Lined Dummy Aerospace Component Case",
     "sampling_rate_hz": 2.5,
@@ -50,18 +90,20 @@
   },
   "beacons": {
     "C3:44:88:A1:01:92": {
+      "enabled": true,
       "component_id": "COMP-TB88-001",
-      "component_name": "High-Pressure Turbine Blade",
+      "component_name": "High-Pressure Turbine Blade Dummy Case",
       "part_number": "TB-8840-HP",
-      "material": "CMSX-4 Single-Crystal Superalloy",
-      "spec": "AS9100 Rev D - Critical Rotating Hardware"
+      "material": "Instrumented Aluminum / Foam-Lined Dummy Case",
+      "spec": "D2 Handling Rig Primary Beacon"
     },
     "D4:55:92:B2:02:45": {
+      "enabled": false,
       "component_id": "COMP-WS92-002",
-      "component_name": "Composite Wing Spar Section",
+      "component_name": "Secondary Reserve Test Case",
       "part_number": "WS-9210-CF",
-      "material": "CFRP Carbon Fiber Composite",
-      "spec": "AS9100 Rev D - Primary Flight Aerostructure"
+      "material": "CFRP Test Coupon Case",
+      "spec": "Disabled Secondary Registry Slot"
     }
   },
   "optional_features": {

@@ -41,12 +41,15 @@ export const StationControls: React.FC<StationControlsProps> = ({
     servoTrayState,
     simulateHandlingShock,
     simulateStaleTelemetry,
+    lastCommandFeedback,
   } = useAerospace();
 
   const [releaseLoading, setReleaseLoading] = useState(false);
   const [releaseFeedback, setReleaseFeedback] = useState<{ msg: string; isError: boolean } | null>(null);
 
   const isControllerOffline = operatingMode === 'live' && !esp32Controller.connected;
+  const isTrayVerified = trayVerificationStatus === 'VERIFIED' || trayVerificationStatus === 'COMPLETE';
+  const isGateVerified = gateVerificationStatus === 'VERIFIED' || gateVerificationStatus === 'COMPLETE';
 
   const isReleaseBlocked =
     isControllerOffline ||
@@ -55,17 +58,20 @@ export const StationControls: React.FC<StationControlsProps> = ({
     isStale ||
     stationState === 'FAULT' ||
     stationState === 'E_STOP' ||
-    trayVerificationStatus !== 'VERIFIED' ||
-    gateVerificationStatus !== 'VERIFIED';
+    stationState === 'INSPECTION_REQUIRED' ||
+    stationState === 'REVIEW_REQUIRED' ||
+    stationState === 'QUARANTINED' ||
+    !isTrayVerified ||
+    !isGateVerified;
 
   const getReleaseBlockReason = () => {
-    if (isControllerOffline) return 'No physical ESP32 station controller connected in Live Mode.';
+    if (isControllerOffline) return 'Controller heartbeat stale or offline (>5.0s limit) in Live Mode.';
     if (emergencyStopped) return 'Physical E-Stop is engaged.';
-    if (quarantineLatched)
-      return `Quarantined: ${quarantineReason || 'Critical breach'}. Requires Quality Inspector sign-off.`;
+    if (quarantineLatched || stationState === 'INSPECTION_REQUIRED' || stationState === 'REVIEW_REQUIRED')
+      return `Latched (${stationState}): ${quarantineReason || 'Inspection/review required'}. Requires Quality Inspector clearance.`;
     if (isStale) return 'Telemetry stream is stale (>5.0s without packets).';
-    if (trayVerificationStatus !== 'VERIFIED' || gateVerificationStatus !== 'VERIFIED') {
-      return 'Actuator position is unverified by physical limit switches.';
+    if (!isTrayVerified || !isGateVerified) {
+      return 'Actuator position is unverified or timed out at physical limit switches.';
     }
     return '';
   };
@@ -207,32 +213,34 @@ export const StationControls: React.FC<StationControlsProps> = ({
       </div>
 
       {/* Feedback banner */}
-      {releaseFeedback && (
+      {(releaseFeedback || lastCommandFeedback) && (
         <div
           className={`p-3 rounded-lg text-xs flex items-center gap-2 border ${
-            releaseFeedback.isError
+            releaseFeedback?.isError
               ? 'bg-rose-50 dark:bg-rose-950/70 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
               : 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
           }`}
         >
-          {releaseFeedback.isError ? (
+          {releaseFeedback?.isError ? (
             <AlertTriangle className="w-4 h-4 shrink-0 text-rose-500" />
           ) : (
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-500" />
           )}
-          <span>{releaseFeedback.msg}</span>
+          <span className="font-mono">{releaseFeedback?.msg || lastCommandFeedback}</span>
         </div>
       )}
 
-      {/* Demo Mode ONLY: Hardware Simulation & Fault Injection Tests */}
+      {/* Demo Mode ONLY: Synthetic 400 Hz Window & Fault Injection Tests */}
       {operatingMode === 'demo' && (
         <div className="bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-1">
             <div className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 font-semibold">
               <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span>Demo Mode Simulation &amp; Fault Injection Tests</span>
+              <span>Demo Mode: SYNTHETIC 400 Hz Event Windows &amp; Fault Tests</span>
             </div>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">Simulated BLE: ~2.5 Hz</span>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              data_source: SYNTHETIC (800 samples @ 400 Hz, unit: g)
+            </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -240,19 +248,19 @@ export const StationControls: React.FC<StationControlsProps> = ({
               onClick={() => simulateHandlingShock('routine')}
               className="py-1.5 px-2 bg-white hover:bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs rounded border transition-colors flex items-center justify-center gap-1 cursor-pointer"
             >
-              Routine Carry
+              Normal Window
             </button>
             <button
               onClick={() => simulateHandlingShock('moderate')}
               className="py-1.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-amber-300 dark:border-amber-900/50 text-xs rounded border transition-colors flex items-center justify-center gap-1 cursor-pointer"
             >
-              Moderate Bump (1.9G)
+              Rough Window (2.15g)
             </button>
             <button
               onClick={() => simulateHandlingShock('critical')}
               className="py-1.5 px-2 bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:hover:bg-rose-900/70 dark:text-rose-300 text-xs rounded border transition-colors flex items-center justify-center gap-1 font-semibold cursor-pointer"
             >
-              Critical Jolt (2.85G)
+              Impact Window (2.95g)
             </button>
             <button
               onClick={() => simulateStaleTelemetry(!isStale)}

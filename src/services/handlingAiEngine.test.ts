@@ -65,7 +65,7 @@ test('HandlingAiEngine - Controlled rotation orientation calculation', () => {
   assert.ok(orientChange >= 80.0, `Orientation change ${orientChange} should reflect ~90 deg rotation`);
 });
 
-test('HandlingAiEngine - Offline/fallback returns REVIEW_REQUIRED', async () => {
+test('HandlingAiEngine - Offline/model unavailable returns REVIEW_REQUIRED with score=null', async () => {
   const engine = new HandlingAiEngine();
   const now = Date.now();
 
@@ -75,6 +75,8 @@ test('HandlingAiEngine - Offline/fallback returns REVIEW_REQUIRED', async () => 
 
   assert.equal(result.classification, 'REVIEW_REQUIRED');
   assert.equal(result.recommendedDecision, 'REVIEW_REQUIRED');
+  assert.equal(result.score, null);
+  assert.equal(result.model_status, 'MODEL_UNAVAILABLE');
   assert.equal(result.requires_inspection, true);
   assert.equal(result.targetServoTray, 'CLOSED');
   assert.equal(result.targetServoGate, 'CLOSED');

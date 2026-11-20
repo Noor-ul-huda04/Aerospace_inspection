@@ -167,7 +167,7 @@ export const WorkOrdersView: React.FC = () => {
                     {wo.title || wo.workType || 'Work Order Directive'}
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {wo.description || wo.notes || 'Routine NDT inspection'}
+                    {wo.description || wo.notes || 'Routine handling & optical check'}
                   </p>
                 </div>
 

@@ -62,13 +62,13 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
       };
     }
 
-    if (quarantineLatched) {
+    if (quarantineLatched || stationState === 'INSPECTION_REQUIRED' || stationState === 'REVIEW_REQUIRED') {
       return {
-        title: 'COMPONENT QUARANTINED',
+        title: stationState === 'REVIEW_REQUIRED' ? 'REVIEW REQUIRED — LATCHED' : 'INSPECTION REQUIRED — LATCHED',
         subtitle:
           quarantineReason ||
-          'Critical handling breach exceeded AS9100 Rev D limit. Release gate locked. Diverter tray open.',
-        badge: 'MANDATORY INSPECTION REQUIRED',
+          'Unusual handling detected — inspection required. Release gate blocked until inspector clears latch.',
+        badge: stationState === 'REVIEW_REQUIRED' ? 'MANUAL REVIEW REQUIRED' : 'INSPECTION REQUIRED',
         bg: 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-400',
         dotBg: 'bg-rose-500 animate-pulse',
         icon: ShieldAlert,
@@ -147,7 +147,7 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
 
   const controllerLabel =
     operatingMode === 'demo'
-      ? 'Simulated (2.5s)'
+      ? 'Simulated (5.0s HB / 2.5s WDT)'
       : esp32Controller.connected
       ? 'Connected'
       : 'Disconnected';

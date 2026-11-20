@@ -6,8 +6,9 @@ export type NavigationTab =
   | 'ai_inspection'        // Gemini multimodal visual inspection workspace
   | 'events_quarantine'    // Handling events, quarantine management & inspector disposition
   | 'work_orders'          // Work orders linked to quarantined parts
-  | 'reports'              // AS9100 Rev D audit logs & reports
-  | 'settings';            // Operating mode, live gateway endpoints & safety thresholds
+  | 'reports'              // D2 custody logs, evaluation & audit reports
+  | 'fault_injection'      // D2 fault-injection verification suite (12 faults)
+  | 'settings';            // Operating mode, camera source & safety thresholds
 
 export type UserRole = 'Operator' | 'Quality Inspector' | 'Administrator';
 

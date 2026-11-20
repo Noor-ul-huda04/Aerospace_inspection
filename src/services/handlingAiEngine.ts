@@ -5,7 +5,16 @@
 //   [peak_accel_g, rms_accel_g, jerk_estimate_g_s, pulse_duration_sec, peak_count, orientation_change_deg]
 //   and delegates all classification to the trained Python ML model via /api/handling/infer.
 
-import { AccelSample, HandlingFeatures, HandlingClassification, InspectionDecision } from '../types/d2Handling';
+import {
+  AccelSample,
+  HandlingFeatures,
+  HandlingClassification,
+  InspectionDecision,
+  ModelResultPayload,
+  PolicyDecisionPayload,
+  EventWindowIngestPayload,
+  EventWindowIngestResponse,
+} from '../types/d2Handling';
 
 export interface ClassificationResult {
   classification: HandlingClassification | 'REVIEW_REQUIRED';
@@ -17,18 +26,38 @@ export interface ClassificationResult {
   targetServoTray: 'OPEN' | 'CLOSED';
   targetServoGate: 'OPEN' | 'CLOSED';
   model_version: string;
+  model_status: string;
+  data_source: string;
+  window_id: string;
+  data_age_sec: number;
   uncalibrated: boolean;
   requires_inspection: boolean;
+  baseline_label?: string | null;
+  model_result?: ModelResultPayload;
+  policy_decision?: PolicyDecisionPayload;
+}
+
+export interface BaselineRulesResult {
+  mode: 'BASELINE_RULES';
+  score: null;
+  baselineLabel: 'baseline rule, not learned AI';
+  classification: HandlingClassification | 'REVIEW_REQUIRED';
+  recommendedDecision: InspectionDecision;
+  requiresInspection: boolean;
+  targetServoTray: 'OPEN' | 'CLOSED';
+  targetServoGate: 'OPEN' | 'CLOSED';
+  features: HandlingFeatures;
 }
 
 export class HandlingAiEngine {
   private sampleBuffer: AccelSample[] = [];
   public readonly bufferMaxSize = 800; // 2.0s buffer at 400 Hz (0.5s pre-trigger + 1.5s post-trigger)
   public readonly sampleRateHz = 400.0;
+  public readonly unit = 'g';
 
   public addSample(x: number, y: number, z: number, timestamp = Date.now(), isClipped = false): AccelSample {
     const totalG = Math.sqrt(x * x + y * y + z * z);
-    
+
     let jerk = 0;
     if (this.sampleBuffer.length > 0) {
       const prev = this.sampleBuffer[this.sampleBuffer.length - 1];
@@ -48,7 +77,7 @@ export class HandlingAiEngine {
       pitch: parseFloat(pitch.toFixed(1)),
       roll: parseFloat(roll.toFixed(1)),
       timestamp,
-      isClipped
+      isClipped: isClipped || Math.abs(x) >= 15.9 || Math.abs(y) >= 15.9 || Math.abs(z) >= 15.9 || totalG >= 15.9,
     };
 
     this.sampleBuffer.push(sample);
@@ -68,12 +97,12 @@ export class HandlingAiEngine {
   }
 
   /**
-   * Extracts the 6 standard event-window features matching python/ml/features.py:
-   * 1. peak_accel_g: Maximum vector magnitude
-   * 2. rms_accel_g: RMS of dynamic acceleration deviation around 1.0G gravity baseline
-   * 3. jerk_estimate_g_s: Peak finite difference jerk
-   * 4. pulse_duration_sec: Total duration dynamic deviation > 0.6G
-   * 5. peak_count: Local maxima count where magnitude > 1.6G
+   * Extracts the 6 standard event-window features (acceleration unit: g) matching python/ml/features.py:
+   * 1. peak_accel_g: Maximum vector magnitude (g)
+   * 2. rms_accel_g: RMS of dynamic acceleration deviation around 1.0g gravity baseline
+   * 3. jerk_estimate_g_s: Peak finite difference jerk (g/s)
+   * 4. pulse_duration_sec: Total duration dynamic deviation > 0.6g
+   * 5. peak_count: Local maxima count where magnitude > 1.6g
    * 6. orientation_change_deg: Angular difference between pre-trigger and post-trigger vectors
    */
   public extractWindowFeatures(windowSamples?: AccelSample[]): [number, number, number, number, number, number] {
@@ -105,7 +134,6 @@ export class HandlingAiEngine {
     const rmsVibration = Math.sqrt(sumDevSquared / N);
     const pulseDurationSec = activeSamples * dt;
 
-    // Jerk estimate
     let peakJerk = 0;
     for (let i = 1; i < N; i++) {
       const dMag = Math.abs(mags[i] - mags[i - 1]);
@@ -113,7 +141,6 @@ export class HandlingAiEngine {
       if (jerk > peakJerk) peakJerk = jerk;
     }
 
-    // Peak count (local maxima > 1.6G)
     let peakCount = 0;
     for (let i = 1; i < N - 1; i++) {
       if (mags[i] > 1.6 && mags[i] > mags[i - 1] && mags[i] >= mags[i + 1]) {
@@ -121,7 +148,6 @@ export class HandlingAiEngine {
       }
     }
 
-    // Orientation change: angular difference between pre-trigger (first 200 samples) and post-trigger (last 200 samples)
     const preCount = Math.min(200, N);
     const postStart = Math.max(0, N - 200);
     const postCount = N - postStart;
@@ -158,13 +184,10 @@ export class HandlingAiEngine {
       parseFloat(peakJerk.toFixed(2)),
       parseFloat(pulseDurationSec.toFixed(3)),
       peakCount,
-      parseFloat(orientationChangeDeg.toFixed(1))
+      parseFloat(orientationChangeDeg.toFixed(1)),
     ];
   }
 
-  /**
-   * Helper returning UI HandlingFeatures object
-   */
   public extractFeatures(windowSamples?: AccelSample[]): HandlingFeatures {
     const rawFeats = this.extractWindowFeatures(windowSamples);
     const samples = windowSamples || this.sampleBuffer;
@@ -186,78 +209,99 @@ export class HandlingAiEngine {
       tiltChangeDeg: rawFeats[5],
       shockIndex: parseFloat((rawFeats[0] * 0.4 + rawFeats[2] * 0.1 + rawFeats[1] * 2.0).toFixed(2)),
       pulseDurationSec: rawFeats[3],
-      peakCount: rawFeats[4]
+      peakCount: rawFeats[4],
     };
   }
 
   /**
-   * Local classification matching D2 Decision rules for offline and unit test verification.
+   * BASELINE_RULES ONLY (offline & unit-test threshold baseline).
+   * Never presented as a learned AI result. Score is always null.
    */
-  public classifyHandling(windowSamples?: AccelSample[]): {
-    classification: HandlingClassification | 'REVIEW_REQUIRED';
-    recommendedDecision: InspectionDecision;
-    targetServoTray: 'OPEN' | 'CLOSED';
-    targetServoGate: 'OPEN' | 'CLOSED';
-    features: HandlingFeatures;
-  } {
+  public classifyHandling(windowSamples?: AccelSample[]): BaselineRulesResult {
     const features = this.extractFeatures(windowSamples);
     const rawFeats = this.extractWindowFeatures(windowSamples);
     const peak = rawFeats[0];
+    const jerk = rawFeats[2];
     const pulseDur = rawFeats[3];
     const peaks = rawFeats[4];
 
-    if (peak <= 1.6 && pulseDur < 0.05) {
+    if (peak <= 1.6 && jerk < 12.0 && pulseDur < 0.05) {
       return {
+        mode: 'BASELINE_RULES',
+        score: null,
+        baselineLabel: 'baseline rule, not learned AI',
         classification: 'NORMAL_HANDLING',
         recommendedDecision: 'ELIGIBLE_FOR_RELEASE',
+        requiresInspection: false,
         targetServoTray: 'CLOSED',
         targetServoGate: 'CLOSED',
-        features
+        features,
       };
     }
 
-    if (peak >= 2.0 || rawFeats[2] >= 100.0) {
+    if (peak >= 2.0 || jerk >= 12.0) {
       if (pulseDur >= 0.07 || peaks >= 4) {
         return {
+          mode: 'BASELINE_RULES',
+          score: null,
+          baselineLabel: 'baseline rule, not learned AI',
           classification: 'REPEATED_ROUGH_HANDLING',
           recommendedDecision: 'INSPECTION_REQUIRED',
+          requiresInspection: true,
           targetServoTray: 'OPEN',
           targetServoGate: 'CLOSED',
-          features
-        };
-      } else {
-        return {
-          classification: 'IMPACT',
-          recommendedDecision: 'INSPECTION_REQUIRED',
-          targetServoTray: 'OPEN',
-          targetServoGate: 'CLOSED',
-          features
+          features,
         };
       }
+      return {
+        mode: 'BASELINE_RULES',
+        score: null,
+        baselineLabel: 'baseline rule, not learned AI',
+        classification: 'IMPACT',
+        recommendedDecision: 'INSPECTION_REQUIRED',
+        requiresInspection: true,
+        targetServoTray: 'OPEN',
+        targetServoGate: 'CLOSED',
+        features,
+      };
     }
 
     return {
+      mode: 'BASELINE_RULES',
+      score: null,
+      baselineLabel: 'baseline rule, not learned AI',
       classification: 'NORMAL_HANDLING',
       recommendedDecision: 'ELIGIBLE_FOR_RELEASE',
+      requiresInspection: false,
       targetServoTray: 'CLOSED',
       targetServoGate: 'CLOSED',
-      features
+      features,
     };
   }
 
+  public classifyBaselineRules(windowSamples?: AccelSample[]): BaselineRulesResult {
+    return this.classifyHandling(windowSamples);
+  }
+
   /**
-   * Calls Python ML Inference API to classify 400 Hz window.
-   * No hardcoded scores or threshold conditionals are executed on the TS side.
+   * Calls Python ML Inference API (/api/handling/infer) for complete windows.
+   * Returns REVIEW_REQUIRED with score=null whenever the model bundle is unavailable.
    */
   public async inferHandling(windowSamples?: AccelSample[], options?: {
     isClipped?: boolean;
     isLowRate?: boolean;
     missingHistory?: boolean;
     uncertainId?: boolean;
+    windowId?: string;
+    dataAgeSec?: number;
+    dataSource?: string;
+    useBaselineRules?: boolean;
   }): Promise<ClassificationResult> {
     const samples = windowSamples || this.sampleBuffer;
     const features = this.extractWindowFeatures(samples);
     const uiFeatures = this.extractFeatures(samples);
+    const windowId = options?.windowId || `WIN-${Date.now().toString(36).toUpperCase()}`;
+    const dataAgeSec = options?.dataAgeSec ?? 0.0;
 
     try {
       const response = await fetch('/api/handling/infer', {
@@ -265,11 +309,16 @@ export class HandlingAiEngine {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           features,
+          samples: samples.map(s => ({ x: s.x, y: s.y, z: s.z, clipped: Boolean(s.isClipped) })),
           is_clipped: options?.isClipped ?? samples.some(s => s.isClipped || s.totalG >= 15.9),
           is_low_rate: options?.isLowRate ?? false,
           missing_history: options?.missingHistory ?? (samples.length < 100),
-          uncertain_id: options?.uncertainId ?? false
-        })
+          uncertain_id: options?.uncertainId ?? false,
+          window_id: windowId,
+          data_age_sec: dataAgeSec,
+          data_source: options?.dataSource || 'SYNTHETIC',
+          use_baseline_rules: Boolean(options?.useBaselineRules),
+        }),
       });
 
       if (!response.ok) {
@@ -278,19 +327,28 @@ export class HandlingAiEngine {
 
       const res = await response.json();
       const data = res.result || res.data || res;
+      const modelRes: ModelResultPayload | undefined = data.model_result;
+      const policyDec: PolicyDecisionPayload | undefined = data.policy_decision;
 
       return {
-        classification: data.classification || 'REVIEW_REQUIRED',
-        confidence: data.score,
-        score: data.score,
+        classification: (modelRes?.classification || data.classification || 'REVIEW_REQUIRED') as HandlingClassification | 'REVIEW_REQUIRED',
+        confidence: modelRes?.score ?? data.score ?? null,
+        score: modelRes?.score ?? data.score ?? null,
         features: uiFeatures,
-        explanation: data.explanation || 'Evaluated via Python D2 ML model.',
-        recommendedDecision: (data.decision || (data.requires_inspection ? 'INSPECTION_REQUIRED' : 'ELIGIBLE_FOR_RELEASE')) as InspectionDecision,
-        targetServoTray: data.tray_action === 'OPEN_INSPECTION_TRAY' ? 'OPEN' : 'CLOSED',
-        targetServoGate: data.release_gate_action === 'CLOSED_BLOCKED' ? 'CLOSED' : 'CLOSED',
-        model_version: data.model_version || 'd2_rf_v2.0.0',
+        explanation: data.explanation || 'Evaluated via D2 ML Inference & Deterministic Policy.',
+        recommendedDecision: ((policyDec?.decision || data.decision || 'REVIEW_REQUIRED') as InspectionDecision),
+        targetServoTray: (policyDec?.tray_action || data.tray_action) === 'OPEN_INSPECTION_TRAY' ? 'OPEN' : 'CLOSED',
+        targetServoGate: 'CLOSED',
+        model_version: modelRes?.model_version || data.model_version || 'unavailable',
+        model_status: modelRes?.model_status || data.model_status || 'MODEL_UNAVAILABLE',
+        data_source: modelRes?.data_source || data.data_source || options?.dataSource || 'SYNTHETIC',
+        window_id: modelRes?.window_id || data.window_id || windowId,
+        data_age_sec: modelRes?.data_age_sec ?? data.data_age_sec ?? dataAgeSec,
         uncalibrated: true,
-        requires_inspection: Boolean(data.requires_inspection ?? (data.classification !== 'NORMAL_HANDLING'))
+        requires_inspection: Boolean(policyDec?.requires_inspection ?? data.requires_inspection ?? true),
+        baseline_label: modelRes?.baseline_label ?? data.baseline_label ?? null,
+        model_result: modelRes,
+        policy_decision: policyDec,
       };
     } catch (err: any) {
       return {
@@ -298,17 +356,39 @@ export class HandlingAiEngine {
         confidence: null,
         score: null,
         features: uiFeatures,
-        explanation: `Python ML Inference endpoint note: ${err?.message || 'offline'}. Review required.`,
+        explanation: `Model unavailable (${err?.message || 'offline'}). Manual review required.`,
         recommendedDecision: 'REVIEW_REQUIRED',
         targetServoTray: 'CLOSED',
         targetServoGate: 'CLOSED',
-        model_version: 'd2_rf_v2.0.0',
+        model_version: 'unavailable',
+        model_status: 'MODEL_UNAVAILABLE',
+        data_source: options?.dataSource || 'SYNTHETIC',
+        window_id: windowId,
+        data_age_sec: dataAgeSec,
         uncalibrated: true,
-        requires_inspection: true
+        requires_inspection: true,
+        baseline_label: null,
       };
     }
+  }
+
+  /**
+   * Submits a complete 400 Hz event window (e.g. 800 samples, unit='g') to POST /api/station/event-window.
+   */
+  public async submitEventWindow(payload: EventWindowIngestPayload): Promise<EventWindowIngestResponse> {
+    const response = await fetch('/api/station/event-window', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.status === 'ERROR') {
+      throw new Error(data?.error || `Event window ingest failed (HTTP ${response.status})`);
+    }
+    return data as EventWindowIngestResponse;
   }
 }
 
 export const globalHandlingEngine = new HandlingAiEngine();
 export const handlingAiEngine = globalHandlingEngine;
+

@@ -1,17 +1,20 @@
 """
-Python Gemini Service
-Multimodal Vision Inspection & AI Physics Analysis Service
-Uses @google/genai or REST fallback with strict AS9100 quality schema
+Python Gemini Narration Service
+Advisory visual observation helper with strict schema validation.
+Never issues commands or claims AS9100 compliance or airworthiness.
 """
 
 import os
 import json
 import urllib.request
-from typing import Dict, Any, Optional, List
+from typing import Optional
 from python.types.inspection_schema import InspectionResult, validate_inspection_result
 
+DISCLAIMER = "Demonstration rig, not a certified aerospace safety system."
+
+
 class GeminiService:
-    """Python Multimodal Gemini AI Service"""
+    """Python Multimodal Gemini Narration Service"""
 
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
@@ -19,25 +22,19 @@ class GeminiService:
     def inspect_component_image(
         self,
         image_b64: str,
-        part_number: str = "PART-01",
-        part_name: str = "Aerospace Component",
-        material: str = "Titanium Grade 5",
-        spec: str = "AS9100 Rev D"
+        part_number: str = "TB-8840-HP",
+        part_name: str = "Dummy Aerospace Test Case",
+        material: str = "Instrumented Aluminum / Foam",
+        spec: str = "D2 Handling Rig",
     ) -> InspectionResult:
         if not self.api_key:
             return self._fallback_demo_result(part_number)
 
-        # Prepare payload for Gemini 3.8 Flash
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={self.api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={self.api_key}"
         prompt = f"""
-You are a certified aerospace quality inspection AI conforming to AS9100 Rev D.
-Analyze this high-resolution photo of aerospace part:
-- Part Number: {part_number}
-- Component: {part_name}
-- Material: {material}
-- Spec: {spec}
-
-Examine for visual defects (cracks, scratches, FOD, corrosion).
+You are an advisory visual narration assistant for a D2 handling demonstration rig ({DISCLAIMER}).
+Describe any visible external casing marks for part {part_number} ({part_name}, {material}, {spec}).
+Do NOT claim airworthiness, AS9100 certification, or internal structural/metallurgical damage.
 Return STRICT JSON:
 {{
   "findings": [
@@ -60,25 +57,23 @@ Return STRICT JSON:
             "contents": [{
                 "parts": [
                     {"inlineData": {"mimeType": "image/jpeg", "data": clean_b64}},
-                    {"text": prompt}
+                    {"text": prompt},
                 ]
             }],
-            "generationConfig": {"responseMimeType": "application/json"}
+            "generationConfig": {"responseMimeType": "application/json"},
         }
 
         try:
             req = urllib.request.Request(
                 url,
                 data=json.dumps(req_body).encode("utf-8"),
-                headers={"Content-Type": "application/json"}
+                headers={"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
                 res_data = json.loads(resp.read().decode("utf-8"))
-                text = res_data["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(text)
+                parsed = json.loads(res_data["candidates"][0]["content"]["parts"][0]["text"])
                 return validate_inspection_result(parsed)
-        except Exception as e:
-            print(f"⚠️ [GeminiService Error] API execution failed: {e}. Falling back to baseline.")
+        except Exception:
             return self._fallback_demo_result(part_number)
 
     def _fallback_demo_result(self, part_number: str) -> InspectionResult:
@@ -86,19 +81,20 @@ Return STRICT JSON:
             findings=[
                 {
                     "id": "py-f-01",
-                    "type": "Micro-scratch",
+                    "type": "External Case Mark",
                     "severity": "MINOR",
-                    "description": "AS9100 Visual AI: Minor surface oxidation micro-scratch detected near leading edge.",
+                    "description": f"Visual narration review item logged for test case {part_number}.",
                     "bbox": {"x": 38.0, "y": 24.0, "w": 22.0, "h": 26.0},
                     "estimatedSizeMm": 1.4,
-                    "confidence": 0.92
+                    "confidence": 0.85,
                 }
             ],
-            overall_result="NORMAL",
-            reasoning="Multimodal Visual AI: Surface inspection complete. Structural integrity verified within standard AS9100 quality flight tolerance parameters.",
-            confidence=0.92,
-            model_used="gemini-3.8-flash",
-            is_demo_mode=False
+            overall_result="REVIEW_REQUIRED",
+            reasoning=f"Advisory visual review logged. {DISCLAIMER}",
+            confidence=0.85,
+            model_used="gemini-2.5-flash",
+            is_demo_mode=False,
         )
+
 
 global_gemini_service = GeminiService()

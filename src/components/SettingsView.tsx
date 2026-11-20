@@ -10,6 +10,7 @@ import {
   RefreshCw,
   FileText,
   WifiOff,
+  Camera,
 } from 'lucide-react';
 
 export const SettingsView: React.FC = () => {
@@ -26,6 +27,10 @@ export const SettingsView: React.FC = () => {
     policyThresholds,
     updatePolicyThresholds,
     thresholdHistory,
+    cameraStatus,
+    configureCamera,
+    captureCameraReference,
+    automationMode,
   } = useAerospace();
 
   const [editShockG, setEditShockG] = useState(policyThresholds.shockThresholdG);
@@ -35,6 +40,12 @@ export const SettingsView: React.FC = () => {
   const [editStaleSec, setEditStaleSec] = useState(policyThresholds.staleTimeoutSec);
   const [thresholdReason, setThresholdReason] = useState('');
   const [thresholdSaveMsg, setThresholdSaveMsg] = useState(false);
+
+  const [camSource, setCamSource] = useState(cameraStatus?.source || 'SIMULATED');
+  const [camUsbIndex, setCamUsbIndex] = useState<number>(cameraStatus?.usb_device_index ?? 0);
+  const [camStreamUrl, setCamStreamUrl] = useState(cameraStatus?.stream_url || '');
+  const [camScenario, setCamScenario] = useState(cameraStatus?.simulated_scenario || 'PASS');
+  const [camSavedMsg, setCamSavedMsg] = useState(false);
 
   const [apertureLatestResult, setApertureLatestResult] = useState<any>(null);
   const [apertureHistoryResult, setApertureHistoryResult] = useState<any>(null);
@@ -110,7 +121,7 @@ export const SettingsView: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Configure Demo vs. Live Mode data isolation, verify live BLE gateway connectivity, and tune AS9100 inspection thresholds.
+            Configure Demo vs. Live Mode data isolation, verify live BLE gateway connectivity, and tune D2 inspection thresholds.
           </p>
         </div>
 
@@ -175,7 +186,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] font-mono">
               <span className="text-slate-500">Data Source:</span>
-              <span className="text-sky-600 dark:text-sky-400 font-bold">Local Simulation Engine</span>
+              <span className="text-sky-600 dark:text-sky-400 font-bold">SYNTHETIC (padded-jolt validation required)</span>
             </div>
           </div>
 
@@ -336,6 +347,116 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
+      {/* 2B. Camera Source Selection & C5 Policy Interlocks */}
+      <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div className="flex items-center gap-2">
+            <Camera className="w-5 h-5 text-cyan-500" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                Camera Source &amp; Auto-Release Policy Flags (Parts C1 &amp; C5)
+              </h2>
+              <p className="text-[11px] text-slate-500">
+                Select USB camera, IP/ESP32-CAM snapshot URL, or Simulated Camera source; automation mode: {automationMode}.
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-0.5 rounded text-xs font-bold font-mono bg-cyan-100 dark:bg-cyan-950 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800">
+            {cameraStatus?.source_type || 'SIMULATED'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+          <div>
+            <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Camera Source</label>
+            <select
+              value={camSource}
+              onChange={(e) => setCamSource(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs"
+            >
+              <option value="SIMULATED">SIMULATED (Default)</option>
+              <option value="USB">USB Camera (OpenCV)</option>
+              <option value="IP_ESP32_CAM">IP / ESP32-CAM Snapshot URL</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">USB Device Index</label>
+            <input
+              type="number"
+              min={0}
+              max={8}
+              value={camUsbIndex}
+              onChange={(e) => setCamUsbIndex(Number(e.target.value))}
+              className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">IP / ESP32-CAM Snapshot URL</label>
+            <input
+              type="text"
+              value={camStreamUrl}
+              onChange={(e) => setCamStreamUrl(e.target.value)}
+              placeholder="http://192.168.1.189/capture"
+              className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs"
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] uppercase font-bold text-slate-500 mb-1">Simulated Scenario</label>
+            <select
+              value={camScenario}
+              onChange={(e) => setCamScenario(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 font-mono text-xs"
+            >
+              <option value="PASS">PASS (Good quality, &ge;0.90)</option>
+              <option value="FAIL">FAIL (Visible anomaly)</option>
+              <option value="POOR">POOR (Dark / Blurry + 2 retries)</option>
+              <option value="UNCERTAIN">UNCERTAIN (Glare / Hold)</option>
+              <option value="OFFLINE">OFFLINE (Camera fault)</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-600 dark:text-slate-400">
+            <span>AUTO_RELEASE_AFTER_INSPECTION: <strong>true</strong></span>
+            <span>&bull;</span>
+            <span>REQUIRE_OPERATOR_CONFIRM: <strong>false</strong></span>
+            <span>&bull;</span>
+            <span>Min Confidence: <strong>0.90</strong></span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={captureCameraReference}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Capture Ref Frame
+            </button>
+            <button
+              onClick={async () => {
+                await configureCamera({
+                  source: camSource,
+                  usb_device_index: camUsbIndex,
+                  stream_url: camStreamUrl,
+                  simulated_scenario: camScenario,
+                  camera_online: camScenario !== 'OFFLINE',
+                });
+                setCamSavedMsg(true);
+                setTimeout(() => setCamSavedMsg(false), 3000);
+              }}
+              className="px-4 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold rounded-lg cursor-pointer"
+            >
+              Apply Camera Config
+            </button>
+          </div>
+        </div>
+
+        {camSavedMsg && (
+          <div className="p-2 rounded bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs">
+            Camera configuration saved ({camSource} / {camScenario}).
+          </div>
+        )}
+      </div>
+
       {/* 3. AI Visual Confidence Gate */}
       <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -373,7 +494,10 @@ export const SettingsView: React.FC = () => {
                 Deterministic Handling Policy &amp; Safety Thresholds
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Evaluated immediately upon accelerometer telemetry packet arrival.
+                Evaluated independently of learned ML classifier (can only tighten safety actions; never auto-releases).
+              </p>
+              <p className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+                Controller Heartbeat Limit: 5.0s | ESP32 Watchdog: 2500ms | Source: config/d2_policy.json (validate timing on real hardware)
               </p>
             </div>
           </div>

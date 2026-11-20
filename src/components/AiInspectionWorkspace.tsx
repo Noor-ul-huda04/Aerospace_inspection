@@ -104,7 +104,7 @@ export const AiInspectionWorkspace: React.FC = () => {
         partNumber: activeComp?.partNumber || 'UNREGISTERED-PART',
         partName: activeComp?.name || 'Uploaded Inspection Image',
         material: activeComp?.material || activeComp?.materialAlloy || 'Aerospace Alloy',
-        spec: activeComp?.specifications || 'AS9100 Rev D',
+        spec: activeComp?.specifications || 'D2 Optical & Custody Protocol',
         userThreshold: aiConfidenceThreshold,
       });
       setInspectionResult(result);
@@ -206,7 +206,7 @@ export const AiInspectionWorkspace: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Optical surface defect identification, reference deviation comparison, and mandatory AS9100 human disposition sign-off.
+            Optical surface defect identification, reference deviation comparison, and mandatory human inspector sign-off (D2 Optical &amp; Custody Protocol).
           </p>
         </div>
 
@@ -375,7 +375,7 @@ export const AiInspectionWorkspace: React.FC = () => {
 
           {/* Action Trigger Buttons */}
           <div className="pt-4 flex items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800">
-            <span className="text-[11px] text-slate-500">AS9100 Rev D Visual Quality Protocol</span>
+            <span className="text-[11px] text-slate-500">D2 Optical &amp; Custody Protocol</span>
             {mode === 'standard' ? (
               <button
                 onClick={handleRunAiInspection}
@@ -404,7 +404,7 @@ export const AiInspectionWorkspace: React.FC = () => {
             <div className="bg-white dark:bg-[#0c1322] border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-8 text-center space-y-2">
               <ScanSearch className="w-8 h-8 text-slate-400 mx-auto" />
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Select or upload a component image and run an optical AI scan to review surface findings and sign off AS9100 disposition.
+                Select or upload a component image and run an optical AI scan to review surface findings and sign off inspection disposition.
               </p>
             </div>
           )}
@@ -590,7 +590,7 @@ export const AiInspectionWorkspace: React.FC = () => {
                   rows={2}
                   value={inspectorNotes}
                   onChange={(e) => setInspectorNotes(e.target.value)}
-                  placeholder="Record AS9100 Rev D visual inspection observations or NDT referral details..."
+                  placeholder="Record D2 optical inspection observations and handling review notes..."
                   className="w-full p-2.5 rounded-lg bg-slate-50 dark:bg-[#11192d] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-cyan-500 text-xs"
                 />
               </div>

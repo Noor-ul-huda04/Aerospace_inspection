@@ -40,7 +40,7 @@ export const AuditHistoryView: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `AS9100_Audit_Ledger_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `D2_Audit_Ledger_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -61,12 +61,12 @@ export const AuditHistoryView: React.FC = () => {
             </div>
             <div>
               <h1 className="text-base font-bold text-slate-900 dark:text-white">
-                AS9100 Rev D Compliance Ledger &amp; Reports
+                D2 Inspection &amp; Custody Audit Ledger
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {operatingMode === 'live'
-                  ? 'Live Mode: Chronological compliance records persisted to Cloud SQL backend.'
-                  : 'Demo Mode: Simulated compliance ledger of scans, shock events, and sign-offs.'}
+                  ? 'Live Mode: Chronological custody and event records persisted to Cloud SQL backend.'
+                  : 'Demo Mode: Simulated audit ledger of handling windows, events, and clearances.'}
               </p>
             </div>
           </div>
@@ -185,7 +185,7 @@ export const AuditHistoryView: React.FC = () => {
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
               Visual Inspection Records ({inspections.length})
             </h2>
-            <span className="text-xs text-slate-500">AS9100 Rev D NDT Sign-Offs</span>
+            <span className="text-xs text-slate-500">D2 Rig Optical Inspection Sign-Offs</span>
           </div>
 
           {inspections.length === 0 ? (

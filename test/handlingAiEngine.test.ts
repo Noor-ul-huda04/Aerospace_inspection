@@ -16,18 +16,21 @@ describe('D2 HandlingAiEngine Unit Tests', () => {
     assert(s2.jerk > 10.0, `Expected jerk > 10.0, got ${s2.jerk}`);
   });
 
-  it('classifies normal stable or routine movement as NORMAL_HANDLING', () => {
+  it('classifies normal stable or routine movement as NORMAL_HANDLING under BASELINE_RULES', () => {
     const localEngine = new HandlingAiEngine();
     for (let i = 0; i < 50; i++) {
       localEngine.addSample(0, 0, 1.0, 1000 + i * 20);
     }
     const result = localEngine.classifyHandling();
+    assert.strictEqual(result.mode, 'BASELINE_RULES');
+    assert.strictEqual(result.score, null);
+    assert.strictEqual(result.baselineLabel, 'baseline rule, not learned AI');
     assert.strictEqual(result.classification, 'NORMAL_HANDLING');
     assert.strictEqual(result.recommendedDecision, 'ELIGIBLE_FOR_RELEASE');
     assert.strictEqual(result.targetServoTray, 'CLOSED');
   });
 
-  it('detects impact jolts exceeding shock threshold as IMPACT and requires inspection tray open', () => {
+  it('detects impact jolts exceeding shock threshold as IMPACT under BASELINE_RULES', () => {
     const localEngine = new HandlingAiEngine();
     for (let i = 0; i < 20; i++) {
       localEngine.addSample(0, 0, 1.0, 1000 + i * 20);
@@ -36,6 +39,9 @@ describe('D2 HandlingAiEngine Unit Tests', () => {
     localEngine.addSample(0.5, 0.4, 0.8, 1440);
 
     const result = localEngine.classifyHandling();
+    assert.strictEqual(result.mode, 'BASELINE_RULES');
+    assert.strictEqual(result.score, null);
+    assert.strictEqual(result.baselineLabel, 'baseline rule, not learned AI');
     assert.strictEqual(result.classification, 'IMPACT');
     assert.strictEqual(result.recommendedDecision, 'INSPECTION_REQUIRED');
     assert.strictEqual(result.targetServoTray, 'OPEN');
@@ -43,12 +49,15 @@ describe('D2 HandlingAiEngine Unit Tests', () => {
     assert(result.features.peakG >= 2.0);
   });
 
-  it('classifies rough handling as REPEATED_ROUGH_HANDLING', () => {
+  it('classifies rough handling as REPEATED_ROUGH_HANDLING under BASELINE_RULES', () => {
     const localEngine = new HandlingAiEngine();
     for (let i = 0; i < 30; i++) {
       localEngine.addSample(1.2, 1.0, 1.5, 1000 + i * 50);
     }
     const result = localEngine.classifyHandling();
+    assert.strictEqual(result.mode, 'BASELINE_RULES');
+    assert.strictEqual(result.score, null);
+    assert.strictEqual(result.baselineLabel, 'baseline rule, not learned AI');
     assert.strictEqual(result.classification, 'REPEATED_ROUGH_HANDLING');
     assert.strictEqual(result.recommendedDecision, 'INSPECTION_REQUIRED');
     assert.strictEqual(result.targetServoTray, 'OPEN');

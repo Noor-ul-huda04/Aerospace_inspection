@@ -40,21 +40,29 @@ export const ActuatorVerificationPanel: React.FC = () => {
     }
     switch (status) {
       case 'VERIFIED':
+      case 'COMPLETE':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
-            <CheckCircle2 className="w-3 h-3 shrink-0" /> VERIFIED BY SWITCH
+            <CheckCircle2 className="w-3 h-3 shrink-0" /> {status === 'COMPLETE' ? 'COMPLETE (SWITCH)' : 'VERIFIED BY SWITCH'}
           </span>
         );
+      case 'ACCEPTED':
       case 'COMMANDED':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 bg-amber-50 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse">
-            <Clock className="w-3 h-3 shrink-0" /> IN TRANSIT
+            <Clock className="w-3 h-3 shrink-0" /> {status} (IN TRANSIT)
           </span>
         );
       case 'UNVERIFIED':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 bg-rose-50 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700">
             <AlertTriangle className="w-3 h-3 shrink-0" /> UNVERIFIED
+          </span>
+        );
+      case 'TIMEOUT':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 border border-red-400 dark:border-red-800">
+            <XCircle className="w-3 h-3 shrink-0" /> TIMEOUT (BLOCKED)
           </span>
         );
       case 'FAULT':

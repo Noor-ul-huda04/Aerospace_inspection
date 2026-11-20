@@ -63,9 +63,9 @@ export const LiveGForceTelemetryChart: React.FC = () => {
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {operatingMode === 'demo'
-              ? `Demo Mode: Simulated KKM S5 vector stream at ~${sampleRateHz.toFixed(1)} Hz.`
+              ? `Demo Mode: KKM S5 (~${sampleRateHz.toFixed(1)} Hz) — short impact peaks may be missed; inspection-grade decision unavailable. High-rate classification uses 400 Hz windows (unit: g).`
               : hasSamples
-              ? `Live Mode: Receiving genuine accelerometer frames (~${sampleRateHz.toFixed(1)} Hz).`
+              ? `Live Mode: KKM S5 (~${sampleRateHz.toFixed(1)} Hz) — short impact peaks may be missed; inspection-grade decision unavailable.`
               : 'Live Mode: Awaiting genuine triaxial accelerometer frames (x0/y0/z0) from connected sensor.'}
           </p>
         </div>

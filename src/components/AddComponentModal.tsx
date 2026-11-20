@@ -13,7 +13,7 @@ export const AddComponentModal: React.FC = () => {
   const [material, setMaterial] = useState('Titanium Ti-6Al-4V Grade 5');
   const [weightKg, setWeightKg] = useState(1.2);
   const [currentLocation, setCurrentLocation] = useState('Receiving Dock Bay 1');
-  const [specifications, setSpecifications] = useState('AS9100 Rev D Standard');
+  const [specifications, setSpecifications] = useState('D2 Handling Rig Profile');
 
   if (!isAddComponentModalOpen) return null;
 
@@ -154,7 +154,7 @@ export const AddComponentModal: React.FC = () => {
               type="submit"
               className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold shadow cursor-pointer transition"
             >
-              Save &amp; Generate RFID
+              Register Component
             </button>
           </div>
         </form>

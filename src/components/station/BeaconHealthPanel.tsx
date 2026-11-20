@@ -62,6 +62,10 @@ export const BeaconHealthPanel: React.FC = () => {
           )}
         </div>
 
+        <div className="px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-mono text-amber-800 dark:text-amber-300">
+          KKM S5 (~2.5 Hz): identity, battery, tilt &amp; slow telemetry only &mdash; short impact peaks may be missed; inspection-grade decision unavailable.
+        </div>
+
         {liveBeacons.length === 0 ? (
           <div className="p-6 text-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
             No live BLE beacons received from connected API.
@@ -131,6 +135,10 @@ export const BeaconHealthPanel: React.FC = () => {
           <Plus className="w-3.5 h-3.5" />
           Map New Beacon
         </button>
+      </div>
+
+      <div className="px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-mono text-amber-800 dark:text-amber-300">
+        KKM S5 (~2.5 Hz): identity, battery &amp; tilt only &mdash; short impact peaks may be missed; inspection-grade decision unavailable.
       </div>
 
       {/* Main Active Beacon Card */}

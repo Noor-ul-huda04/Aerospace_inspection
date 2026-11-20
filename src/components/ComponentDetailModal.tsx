@@ -35,9 +35,7 @@ export const ComponentDetailModal: React.FC<ComponentDetailModalProps> = ({
     updateComponentStatus
   } = usePhysicalAi();
 
-  const [activeTab, setActiveTabLocal] = useState<'details' | 'custody' | 'history' | 'ndt_heatmap'>('details');
-  const [ndtMethod, setNdtMethod] = useState<'ultrasonic' | 'eddy' | 'mpi'>('ultrasonic');
-  const [isScanning, setIsScanning] = useState(false);
+  const [activeTab, setActiveTabLocal] = useState<'details' | 'custody' | 'history'>('details');
 
   const compInspections = inspections.filter(i => i.componentId === component.id);
   const compWorkOrders = workOrders.filter(w => w.componentId === component.id);
@@ -101,15 +99,6 @@ export const ComponentDetailModal: React.FC<ComponentDetailModalProps> = ({
             Engineering Specs
           </button>
           <button
-            onClick={() => setActiveTabLocal('ndt_heatmap')}
-            className={`pb-2 border-b-2 cursor-pointer transition flex items-center gap-1.5 ${
-              activeTab === 'ndt_heatmap' ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400' : 'border-transparent text-slate-500 hover:text-slate-300'
-            }`}
-          >
-            <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
-            NDT Crack Heatmap
-          </button>
-          <button
             onClick={() => setActiveTabLocal('custody')}
             className={`pb-2 border-b-2 cursor-pointer transition ${
               activeTab === 'custody' ? 'border-cyan-500 text-cyan-600 dark:text-cyan-400' : 'border-transparent text-slate-500 hover:text-slate-300'
@@ -152,8 +141,8 @@ export const ComponentDetailModal: React.FC<ComponentDetailModalProps> = ({
                     Spatial &amp; Sensor Telemetry
                   </h3>
                   <div className="space-y-1.5 text-slate-600 dark:text-slate-400">
-                    <div>UHF RFID EPC Tag: <span className="font-mono text-[10px] text-slate-900 dark:text-white block bg-slate-100 dark:bg-slate-900 p-1 rounded">{component.rfidTagEpc}</span></div>
-                    <div>BLE Beacon MAC: <span className="font-mono text-[10px] text-slate-900 dark:text-white block bg-slate-100 dark:bg-slate-900 p-1 rounded">{component.bleBeaconMac}</span></div>
+                    <div>BLE Beacon MAC: <span className="font-mono text-[10px] text-slate-900 dark:text-white block bg-slate-100 dark:bg-slate-900 p-1 rounded">{component.bleBeaconMac || 'C3:44:88:A1:01:92'}</span></div>
+                    <div>Station Role: <span className="text-slate-900 dark:text-white">D2 Instrumented Dummy Test Article</span></div>
                     <div>Handling Sensitivity: <span className="text-amber-600 dark:text-amber-400 font-semibold">{component.handlingSensitivity}</span></div>
                     <div>Technician: <span className="text-slate-900 dark:text-white">{component.assignedTechnician}</span></div>
                   </div>
@@ -163,84 +152,6 @@ export const ComponentDetailModal: React.FC<ComponentDetailModalProps> = ({
               {/* Photo */}
               <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 h-52 flex items-center justify-center">
                 <img src={component.imageUri} alt={component.name} className="w-full h-full object-contain" />
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'ndt_heatmap' && (
-            <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-slate-50 dark:bg-[#11192d] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white uppercase tracking-wider text-[11px]">
-                    Non-Destructive Testing (NDT) Crack Analysis Heatmap
-                  </h3>
-                  <p className="text-slate-500 text-[11px]">
-                    Visualizing stress concentration gradients and micro-crack defect probability.
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <button
-                    onClick={() => setNdtMethod('ultrasonic')}
-                    className={`px-2.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${ndtMethod === 'ultrasonic' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-slate-400'}`}
-                  >
-                    Ultrasonic C-Scan
-                  </button>
-                  <button
-                    onClick={() => setNdtMethod('eddy')}
-                    className={`px-2.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${ndtMethod === 'eddy' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-slate-400'}`}
-                  >
-                    Eddy Current
-                  </button>
-                  <button
-                    onClick={() => setNdtMethod('mpi')}
-                    className={`px-2.5 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${ndtMethod === 'mpi' ? 'bg-cyan-600 text-white' : 'text-slate-600 dark:text-slate-400'}`}
-                  >
-                    Magnetic MPI
-                  </button>
-                </div>
-              </div>
-
-              {/* Heatmap Image Overlay Container */}
-              <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-950 h-64 flex items-center justify-center">
-                <img src={component.imageUri} alt={component.name} className="w-full h-full object-contain opacity-80" />
-                
-                {/* Synthetic Heatmap Glowing Hotspots */}
-                <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                  <div className="absolute w-28 h-28 rounded-full bg-radial from-rose-500/70 via-amber-500/40 to-transparent blur-md animate-pulse"></div>
-                  <div className="absolute -translate-x-12 translate-y-8 w-20 h-20 rounded-full bg-radial from-rose-600/80 via-amber-600/50 to-transparent blur-sm animate-ping opacity-75"></div>
-                  <div className="absolute translate-x-16 -translate-y-6 w-24 h-24 rounded-full bg-radial from-emerald-500/40 via-cyan-500/20 to-transparent blur-md"></div>
-                </div>
-
-                {/* Animated NDT Scan Laser Line */}
-                <div className="absolute inset-y-0 w-1 bg-cyan-400 shadow-[0_0_15px_#22d3ee] animate-pulse opacity-90"></div>
-
-                {/* Scan Overlay Badge */}
-                <div className="absolute bottom-3 left-3 bg-black/80 backdrop-blur-sm border border-cyan-500/40 px-3 py-1.5 rounded-lg text-cyan-300 font-mono text-[10px] flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
-                  <span>NDT {ndtMethod.toUpperCase()} SCAN ACTIVE · FREQ: 15MHz · ATTENUATION: 0.84 dB/mm</span>
-                </div>
-              </div>
-
-              {/* NDT Metrics Grid */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[11px]">
-                <div className="bg-slate-50 dark:bg-[#11192d] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <div className="text-slate-500">Defect Risk Probability</div>
-                  <div className={`font-mono font-bold text-sm mt-0.5 ${component.status === 'Quarantine' ? 'text-rose-500' : 'text-emerald-500'}`}>
-                    {component.status === 'Quarantine' ? '94.2% (CRITICAL)' : '2.1% (NOMINAL)'}
-                  </div>
-                </div>
-                <div className="bg-slate-50 dark:bg-[#11192d] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <div className="text-slate-500">Stress Concentration (Kt)</div>
-                  <div className="font-mono font-bold text-slate-900 dark:text-white text-sm mt-0.5">2.85</div>
-                </div>
-                <div className="bg-slate-50 dark:bg-[#11192d] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <div className="text-slate-500">Acoustic Impedance</div>
-                  <div className="font-mono font-bold text-slate-900 dark:text-white text-sm mt-0.5">27.3 Mrayl</div>
-                </div>
-                <div className="bg-slate-50 dark:bg-[#11192d] p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <div className="text-slate-500">NDT Inspector signoff</div>
-                  <div className="font-mono font-bold text-cyan-600 dark:text-cyan-400 text-[11px] mt-0.5">Marcus Vance (Lv 3)</div>
-                </div>
               </div>
             </div>
           )}

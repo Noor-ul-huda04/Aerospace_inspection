@@ -2,6 +2,9 @@
   "model_version": "d2_rf_v2.0.0",
   "sha256": "967cacbef29a227f9c5c1ac2d5ecdbebb39a1dbfea9faf02016da461a3b8073b",
   "sklearn_version": "1.2.1",
+  "numpy_version": "1.26.4",
+  "data_source": "SYNTHETIC",
+  "uncalibrated": true,
   "classes": [
     "IMPACT",
     "NORMAL_HANDLING",
@@ -16,5 +19,7 @@
     "orientation_change_deg"
   ],
   "sample_rate_hz": 400.0,
-  "window_samples": 800
+  "window_samples": 800,
+  "accel_range_g": 16.0,
+  "unit": "g"
 }

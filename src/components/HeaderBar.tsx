@@ -319,7 +319,7 @@ export const HeaderBar: React.FC = () => {
                         {dbStatus?.connected ? 'PostgreSQL Connected' : 'PostgreSQL Disconnected'}
                       </div>
                       <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono">
-                        {dbPing !== null ? `Ping: ${dbPing} ms` : 'AS9100 Rev D Storage'}
+                        {dbPing !== null ? `Ping: ${dbPing} ms` : 'D2 Rig Storage'}
                       </div>
                     </div>
                   </div>

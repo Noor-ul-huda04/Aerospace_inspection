@@ -1,16 +1,16 @@
 """
 Python Hardware Integration Module
-Manages Sensor Subscriptions, WebBluetooth, WebSerial, and Edge Gateway Forwarding
+Manages BLE accelerometer & low-rate beacon simulation adapters (no RFID in D2).
 """
 
-import time
-from typing import Dict, Any, List, Callable
+from typing import Dict, Any, List
 from python.devices.device_service import global_device_service
 from python.types.device_types import DeviceConfig, NormalizedReading
 
+
 class HardwareIntegrationService:
     """Python Hardware Integration Controller"""
-    
+
     def __init__(self):
         self.device_service = global_device_service
         self.active_readings: List[NormalizedReading] = []
@@ -19,29 +19,21 @@ class HardwareIntegrationService:
     def _setup_default_devices(self):
         accel_config = DeviceConfig(
             device_id="ACCEL-01-MAIN",
-            name="Main Carrier Accelerometer",
+            name="High-Rate 400 Hz Carrier Accelerometer Node",
             type="accel",
-            adapter_type="SIMULATOR"
-        )
-        rfid_config = DeviceConfig(
-            device_id="RFID-STATION-04",
-            name="Gate 4 Serial RFID Reader",
-            type="rfid",
-            adapter_type="SIMULATOR"
+            adapter_type="SIMULATOR",
         )
         ble_config = DeviceConfig(
-            device_id="BLE-POS-MONITOR",
-            name="BLE Indoor Positioning Beacon",
+            device_id="KKM-S5-BEACON-01",
+            name="KKM S5 Low-Rate Identity/Tilt Beacon (~2.5 Hz)",
             type="ble_position",
-            adapter_type="SIMULATOR"
+            adapter_type="SIMULATOR",
         )
 
         accel_adapter = self.device_service.register_device(accel_config)
-        rfid_adapter = self.device_service.register_device(rfid_config)
         ble_adapter = self.device_service.register_device(ble_config)
 
         accel_adapter.on_reading(self._handle_reading)
-        rfid_adapter.on_reading(self._handle_reading)
         ble_adapter.on_reading(self._handle_reading)
 
     def _handle_reading(self, reading: NormalizedReading):
@@ -63,9 +55,10 @@ class HardwareIntegrationService:
                 "value": r.value,
                 "unit": r.unit,
                 "timestamp": r.timestamp,
-                "quality": r.quality
+                "quality": r.quality,
             }
             for r in self.active_readings[-10:]
         ]
+
 
 global_hardware_integration = HardwareIntegrationService()

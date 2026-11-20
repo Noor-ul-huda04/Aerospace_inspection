@@ -116,24 +116,15 @@ class SimulatorAdapter(DeviceAdapter):
                     device_id=self.config.device_id,
                     type='accel',
                     value=round(val, 3),
-                    unit='G',
+                    unit='g',
                     timestamp=now,
                     quality='EXCELLENT'
-                )
-            elif self.config.type == 'rfid':
-                reading = NormalizedReading(
-                    device_id=self.config.device_id,
-                    type='rfid',
-                    value="RFID-TAG-AS9100-TB88",
-                    unit='HEX',
-                    timestamp=now,
-                    quality='GOOD'
                 )
             else:
                 reading = NormalizedReading(
                     device_id=self.config.device_id,
                     type='ble_position',
-                    value={"zone": "STATION_04", "confidence": 0.98},
+                    value={"zone": "D2_TEST_RIG", "low_rate_warning": "low-rate mode: inspection-grade decisions unavailable"},
                     unit='COORD',
                     timestamp=now,
                     quality='GOOD'
