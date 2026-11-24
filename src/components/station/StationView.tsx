@@ -6,7 +6,7 @@ import { ActuatorVerificationPanel } from './ActuatorVerificationPanel';
 import { StationControls } from './StationControls';
 import { BeaconHealthPanel } from './BeaconHealthPanel';
 import { InspectorClearanceModal } from './InspectorClearanceModal';
-import { CalibrationModal } from './CalibrationModal';
+
 import { CollectionPrompt } from '../../types/d2Handling';
 import {
   WifiOff,
@@ -53,7 +53,6 @@ export const StationView: React.FC = () => {
   } = useAerospace();
 
   const [showClearanceModal, setShowClearanceModal] = useState(false);
-  const [showCalibrationModal, setShowCalibrationModal] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [replayingId, setReplayingId] = useState<string | null>(null);
   const [recordingPrompt, setRecordingPrompt] = useState<CollectionPrompt | null>(null);
@@ -454,7 +453,6 @@ export const StationView: React.FC = () => {
           {/* Station Controls */}
           <StationControls
             onOpenClearanceModal={() => setShowClearanceModal(true)}
-            onOpenCalibrationModal={() => setShowCalibrationModal(true)}
           />
 
           {/* Part D3: Scripted Cycle & 10-Cycle Automated Demonstration */}
@@ -636,10 +634,7 @@ export const StationView: React.FC = () => {
         </div>
       </div>
 
-      {/* Modals */}
       <InspectorClearanceModal isOpen={showClearanceModal} onClose={() => setShowClearanceModal(false)} />
-
-      <CalibrationModal isOpen={showCalibrationModal} onClose={() => setShowCalibrationModal(false)} />
     </div>
   );
 };

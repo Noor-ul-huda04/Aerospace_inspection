@@ -5,13 +5,25 @@ import {
   Activity,
   Boxes,
   ClipboardList,
-  FileCheck2,
+  FileText,
+  Cpu,
+  FileSpreadsheet,
+  ShieldAlert,
+  Settings,
   ChevronLeft,
   ChevronRight,
-  Settings,
-  Lock,
-  ShieldAlert,
 } from 'lucide-react';
+
+interface NavSection {
+  title: string;
+  items: Array<{
+    id: NavigationTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: string | number;
+    badgeColor?: string;
+  }>;
+}
 
 export const Sidebar: React.FC = () => {
   const {
@@ -20,7 +32,6 @@ export const Sidebar: React.FC = () => {
     quarantineLatched,
     handlingMonitorEvents,
     currentUserRole,
-    components,
     emergencyStopped,
     stationState,
     operatingMode,
@@ -71,55 +82,69 @@ export const Sidebar: React.FC = () => {
 
   const stationBadge = getStationBadge();
 
-  const navItems: Array<{
-    id: NavigationTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    badge?: string | number;
-    badgeColor?: string;
-  }> = [
+  const navSections: NavSection[] = [
     {
-      id: 'station',
-      label: operatingMode === 'demo' ? 'Station (Demo Rig)' : 'Station (Live Hardware)',
-      icon: Activity,
-      badge: stationBadge.text,
-      badgeColor: stationBadge.color,
+      title: 'Operations',
+      items: [
+        {
+          id: 'station',
+          label: 'Station Dashboard',
+          icon: Activity,
+          badge: stationBadge.text,
+          badgeColor: stationBadge.color,
+        },
+        {
+          id: 'components',
+          label: 'Components',
+          icon: Boxes,
+        },
+        {
+          id: 'events',
+          label: 'Events & Quarantine',
+          icon: ClipboardList,
+          badge: pendingQuarantines > 0 ? pendingQuarantines : undefined,
+          badgeColor: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
+        },
+        {
+          id: 'work_orders',
+          label: 'Work Orders',
+          icon: FileText,
+          badge: '4',
+          badgeColor: 'bg-sky-100 text-sky-800 border border-sky-300 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800',
+        },
+      ],
     },
     {
-      id: 'components',
-      label: 'Components',
-      icon: Boxes,
-      badge: components.length,
-      badgeColor: 'bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700',
+      title: 'Inspection',
+      items: [
+        {
+          id: 'ai_inspection',
+          label: 'AI Inspection',
+          icon: Cpu,
+        },
+        {
+          id: 'audit_reports',
+          label: 'Audit & Reports',
+          icon: FileSpreadsheet,
+        },
+      ],
     },
     {
-      id: 'events_quarantine',
-      label: 'Events & Quarantine',
-      icon: Lock,
-      badge: pendingQuarantines > 0 ? pendingQuarantines : undefined,
-      badgeColor: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
-    },
-    {
-      id: 'work_orders',
-      label: 'Work Orders',
-      icon: ClipboardList,
-    },
-    {
-      id: 'reports',
-      label: 'Audit & Reports',
-      icon: FileCheck2,
-    },
-    {
-      id: 'fault_injection',
-      label: 'Fault Injection',
-      icon: ShieldAlert,
-      badge: '12',
-      badgeColor: 'bg-rose-100 text-rose-800 border border-rose-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-800',
-    },
-    {
-      id: 'settings',
-      label: 'Settings & Thresholds',
-      icon: Settings,
+      title: 'Engineering',
+      items: [
+        {
+          id: 'test',
+          label: 'Fault Injection',
+          icon: ShieldAlert,
+          badge: '12',
+          badgeColor: 'bg-sky-100 text-sky-800 border border-sky-300 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800',
+        },
+        {
+          id: 'settings',
+          label: 'Settings & Thresholds',
+          icon: Settings,
+        },
+      ],
     },
   ];
 
@@ -144,50 +169,59 @@ export const Sidebar: React.FC = () => {
         </button>
       </div>
 
-      {/* Navigation List */}
-      <div className="flex-1 overflow-y-auto py-4 px-2 space-y-1">
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
+      {/* Navigation Sections */}
+      <div className="flex-1 overflow-y-auto py-3 px-2 space-y-4">
+        {navSections.map((section, idx) => (
+          <div key={section.title} className="space-y-1">
+            {!isCollapsed && (
+              <div className="px-3 text-[10px] font-mono uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold mb-1">
+                {section.title}
+              </div>
+            )}
+            {section.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
 
-          return (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all group cursor-pointer ${
-                isActive
-                  ? 'bg-sky-600 text-white border border-sky-600 font-bold shadow-xs'
-                  : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900/60'
-              }`}
-              title={isCollapsed ? item.label : undefined}
-            >
-              <Icon
-                className={`w-4 h-4 shrink-0 transition-colors ${
-                  isActive ? 'text-white' : 'text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-300'
-                }`}
-              />
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-all group cursor-pointer ${
+                    isActive
+                      ? 'bg-sky-600 text-white border border-sky-600 font-bold shadow-xs'
+                      : 'text-slate-700 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-900/60'
+                  }`}
+                  title={isCollapsed ? item.label : undefined}
+                >
+                  <Icon
+                    className={`w-4 h-4 shrink-0 transition-colors ${
+                      isActive ? 'text-white' : 'text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-300'
+                    }`}
+                  />
 
-              {!isCollapsed && (
-                <div className="flex-1 flex items-center justify-between gap-2 truncate">
-                  <span className={`truncate ${isActive ? 'text-white font-bold' : 'text-slate-800 dark:text-slate-300'}`}>
-                    {item.label}
-                  </span>
-                  {item.badge !== undefined && (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold shrink-0 ${
-                        isActive
-                          ? 'bg-white/20 text-white border border-white/30'
-                          : item.badgeColor || 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
+                  {!isCollapsed && (
+                    <div className="flex-1 flex items-center justify-between gap-2 truncate">
+                      <span className={`truncate ${isActive ? 'text-white font-bold' : 'text-slate-800 dark:text-slate-300'}`}>
+                        {item.label}
+                      </span>
+                      {item.badge !== undefined && (
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold shrink-0 ${
+                            isActive
+                              ? 'bg-white/20 text-white border border-white/30'
+                              : item.badgeColor || 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
-            </button>
-          );
-        })}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
 
       {/* Role Indicator Footer */}
@@ -198,7 +232,7 @@ export const Sidebar: React.FC = () => {
               <span>Active Role:</span>
               <span className="text-sky-600 dark:text-sky-400 font-bold font-mono">{currentUserRole}</span>
             </div>
-            <div className="text-[10px] text-slate-500">
+            <div className="text-[10px] text-slate-500 truncate">
               {currentUserRole === 'Quality Inspector'
                 ? 'Authorized to inspect & clear latch'
                 : currentUserRole === 'Operator'

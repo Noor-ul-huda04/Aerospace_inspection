@@ -17,12 +17,10 @@ import {
 
 interface StationControlsProps {
   onOpenClearanceModal: () => void;
-  onOpenCalibrationModal: () => void;
 }
 
 export const StationControls: React.FC<StationControlsProps> = ({
   onOpenClearanceModal,
-  onOpenCalibrationModal,
 }) => {
   const {
     operatingMode,
@@ -102,13 +100,6 @@ export const StationControls: React.FC<StationControlsProps> = ({
             Station Operations &amp; Hardware Controls
           </h2>
         </div>
-        <button
-          onClick={onOpenCalibrationModal}
-          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 dark:border-slate-700 text-xs font-medium rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <Sliders className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
-          Calibrate Baseline
-        </button>
       </div>
 
       {isControllerOffline && (

@@ -303,7 +303,7 @@ def split_sessions_60_20_20(groups_all, seed: int = 42):
 
 def train_and_evaluate(real_recording_paths: Optional[List[str]] = None):
     if sklearn is None or joblib is None or np is None:
-        raise RuntimeError("scikit-learn, joblib, and numpy<2.0 are required to run train_d2.py")
+        raise RuntimeError("scikit-learn, joblib, and numpy are required to run train_d2.py")
 
     if real_recording_paths:
         data_source = "REAL_HARDWARE"

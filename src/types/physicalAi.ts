@@ -1,14 +1,14 @@
 // Physical AI Station Types for Aerospace Component Handling & Inspection
 
 export type NavigationTab = 
-  | 'station'              // Main live status, pipeline, chart, actuators, e-stop
-  | 'components'           // Components & Beacon MAC mapping
-  | 'ai_inspection'        // Gemini multimodal visual inspection workspace
-  | 'events_quarantine'    // Handling events, quarantine management & inspector disposition
-  | 'work_orders'          // Work orders linked to quarantined parts
-  | 'reports'              // D2 custody logs, evaluation & audit reports
-  | 'fault_injection'      // D2 fault-injection verification suite (12 faults)
-  | 'settings';            // Operating mode, camera source & safety thresholds
+  | 'station'        // Station dashboard
+  | 'components'     // Components management
+  | 'events'         // Events & Quarantine
+  | 'work_orders'    // Work Orders
+  | 'ai_inspection'  // AI Inspection Workspace
+  | 'audit_reports'  // Audit & Reports
+  | 'test'           // Fault Injection & Scripted Cycles
+  | 'settings';      // Settings & Thresholds
 
 export type UserRole = 'Operator' | 'Quality Inspector' | 'Administrator';
 

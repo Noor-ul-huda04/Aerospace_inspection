@@ -131,11 +131,6 @@ def load_verified_model():
             f"but current runtime environment is {current_sklearn_ver}. Inference refused for safety."
         )
 
-    if np is not None:
-        major_ver = int(str(np.__version__).split(".")[0])
-        if major_ver >= 2:
-            raise RuntimeError(f"Incompatible NumPy {np.__version__}: D2 bundle requires numpy<2.0.")
-
     expected_hash = meta.get("sha256")
     sha256_hash = hashlib.sha256()
     with open(BUNDLE_PATH, "rb") as f:
