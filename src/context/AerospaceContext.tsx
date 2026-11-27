@@ -31,13 +31,14 @@ import {
   ScriptedCycleReport,
   FaultInjectionReport,
 } from '../types/d2Handling';
-import { handlingAiEngine } from '../services/handlingAiEngine';
+import { handlingAiEngine, HandlingAiEngine } from '../services/handlingAiEngine';
 import {
   loadStoredData,
   saveStoredData,
   resetAllDemoData,
   STORAGE_KEYS,
   SEED_COMPONENTS,
+  SEED_INSPECTIONS,
   SEED_WORK_ORDERS,
   SEED_QUARANTINE_RECORDS,
   SEED_ALERTS,
@@ -86,8 +87,12 @@ export interface HandlingMonitorEvent {
 
 export interface LiveConnectionDetails {
   isConnected: boolean;
+  gatewayConfigured: boolean;
   gatewayConnected: boolean;
+  gatewayStatus: 'ONLINE' | 'WAITING FOR DATA' | 'OFFLINE' | 'NOT CONFIGURED';
+  controllerConfigured: boolean;
   controllerConnected: boolean;
+  controllerStatus: 'ONLINE' | 'OFFLINE' | 'NOT CONFIGURED';
   databaseConnected: boolean;
   hasAccelStream: boolean;
   source: string | null;
@@ -96,6 +101,14 @@ export interface LiveConnectionDetails {
   kkmSensorCount: number;
   lastReceivedAt: string | null;
   error: string | null;
+}
+
+export interface GatewayConfig {
+  upstreamBaseUrl: string;
+  gaoWebhookEndpoint: string;
+  pollingIntervalMs: number;
+  esp32ControllerUrl: string;
+  stationId: string;
 }
 
 export interface AerospaceContextType {
@@ -108,6 +121,10 @@ export interface AerospaceContextType {
   setAiConfidenceThreshold: (val: number) => void;
   theme: 'dark' | 'light';
   setTheme: (theme: 'dark' | 'light') => void;
+  stationId: string;
+  gatewayConfig: GatewayConfig;
+  fetchGatewayConfig: () => Promise<void>;
+  updateGatewayConfig: (cfg: Partial<GatewayConfig>) => Promise<boolean>;
 
   // Operating Modes: Demo (Simulation) vs Live (Real Connected APIs)
   operatingMode: 'demo' | 'live';
@@ -235,11 +252,19 @@ export interface AerospaceContextType {
   components: AerospaceComponent[];
   getComponentById: (id: string) => AerospaceComponent | undefined;
   updateComponentStatus: (id: string, status: AerospaceComponent['status'], note?: string) => void;
+  editComponent: (id: string, updates: Partial<AerospaceComponent>) => Promise<boolean>;
   addComponent: (comp: Partial<AerospaceComponent>) => void;
 
   // Visual Inspection (Advisory AI)
   inspections: InspectionRecord[];
   addInspectionRecord: (record: InspectionRecord) => void;
+  submitHumanInspectionReview: (input: {
+    componentId: string;
+    eventId?: string;
+    decision: 'APPROVED' | 'FURTHER_INSPECTION' | 'HOLD';
+    notes: string;
+    inspectorName?: string;
+  }) => Promise<{ success: boolean; error?: string }>;
   selectedComponentForInspection: AerospaceComponent | null;
   setSelectedComponentForInspection: (comp: AerospaceComponent | null) => void;
 
@@ -258,8 +283,11 @@ export interface AerospaceContextType {
   // Work Orders & Alerts
   workOrders: WorkOrder[];
   addWorkOrder: (wo: Partial<WorkOrder>) => void;
+  updateWorkOrderStatus: (id: string, status: WorkOrder['status'], notes?: string) => Promise<void>;
+  editWorkOrder: (id: string, updates: Partial<WorkOrder>) => Promise<void>;
   alerts: SystemAlert[];
   acknowledgeAlert: (id: string) => void;
+  resolveAlert: (id: string, notes?: string) => Promise<void>;
   dismissAlert: (id: string) => void;
 
   // Audit Ledger
@@ -477,6 +505,8 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [operatingMode, setOperatingModeState] = useState<'demo' | 'live'>('demo');
   const operatingModeRef = useRef<'demo' | 'live'>('demo');
   operatingModeRef.current = operatingMode;
+  const liveHandlingEngineRef = useRef(new HandlingAiEngine());
+  const lastLiveSampleTsRef = useRef<number>(0);
 
   // ---------------------------------------------------------------------------
   // DEMO MODE STATE (strictly isolated from Live Mode)
@@ -521,11 +551,21 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [activeReplayMeta, setActiveReplayMeta] = useState<ReplayWindowItem | null>(null);
   const [lastCommandFeedback, setLastCommandFeedback] = useState<string | null>(null);
   const [automationMode, setAutomationMode] = useState<string>('LEARNED_ML');
-  const [cameraStatus, setCameraStatus] = useState<CameraStatusPayload | null>(null);
-  const [latestCameraInspection, setLatestCameraInspection] = useState<CameraInspectionResult | null>(null);
+  const [demoCameraStatus, setDemoCameraStatus] = useState<CameraStatusPayload | null>(null);
+  const [demoLatestCameraInspection, setDemoLatestCameraInspection] = useState<CameraInspectionResult | null>(null);
+  const [liveCameraStatus, setLiveCameraStatus] = useState<CameraStatusPayload | null>(null);
+  const [liveLatestCameraInspection, setLiveLatestCameraInspection] = useState<CameraInspectionResult | null>(null);
   const [collectionRuns, setCollectionRuns] = useState<CollectionRunSummary[]>([]);
   const [scriptedCycleReport, setScriptedCycleReport] = useState<ScriptedCycleReport | null>(null);
   const [faultInjectionReport, setFaultInjectionReport] = useState<FaultInjectionReport | null>(null);
+
+  const [gatewayConfig, setGatewayConfig] = useState<GatewayConfig>({
+    upstreamBaseUrl: 'https://gateway.apertureventurestudio.com/api/v1/gateway/ble/telemetry',
+    gaoWebhookEndpoint: '/api/gateway/gao-upload',
+    pollingIntervalMs: 2500,
+    esp32ControllerUrl: '',
+    stationId: 'D2-STATION-01',
+  });
 
   const [demoComponents, setDemoComponents] = useState<AerospaceComponent[]>(() =>
     loadStoredData(STORAGE_KEYS.COMPONENTS, SEED_COMPONENTS)
@@ -542,15 +582,21 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [demoAuditLogs, setDemoAuditLogs] = useState<AuditLogEntry[]>(() =>
     loadStoredData(STORAGE_KEYS.AUDIT, SEED_AUDIT_LOGS)
   );
-  const [demoInspections, setDemoInspections] = useState<InspectionRecord[]>([]);
+  const [demoInspections, setDemoInspections] = useState<InspectionRecord[]>(() =>
+    loadStoredData(STORAGE_KEYS.INSPECTIONS, SEED_INSPECTIONS)
+  );
 
   // ---------------------------------------------------------------------------
   // LIVE MODE STATE (starts completely empty; populated ONLY from genuine APIs)
   // ---------------------------------------------------------------------------
   const [liveConnectionDetails, setLiveConnectionDetails] = useState<LiveConnectionDetails>({
     isConnected: false,
+    gatewayConfigured: true,
     gatewayConnected: false,
+    gatewayStatus: 'OFFLINE',
+    controllerConfigured: false,
     controllerConnected: false,
+    controllerStatus: 'NOT CONFIGURED',
     databaseConnected: false,
     hasAccelStream: false,
     source: null,
@@ -558,9 +604,9 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     deviceCount: 0,
     kkmSensorCount: 0,
     lastReceivedAt: null,
-    error: 'Not yet polled',
+    error: 'Waiting for hardware response',
   });
-  const [liveStationState, setLiveStationState] = useState<StationOperationalState>('FAULT');
+  const [liveStationState, setLiveStationState] = useState<StationOperationalState>('OFFLINE');
   const [livePacketAgeSec, setLivePacketAgeSec] = useState<number>(0);
   const [liveIsStale, setLiveIsStale] = useState<boolean>(true);
   const [liveQuarantineLatched, setLiveQuarantineLatched] = useState<boolean>(false);
@@ -586,14 +632,22 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [liveAuditLogs, setLiveAuditLogs] = useState<AuditLogEntry[]>([]);
   const [liveInspections, setLiveInspections] = useState<InspectionRecord[]>([]);
 
-  // Shared Calibration, Thresholds & Modals
-  const [calibration, setCalibration] = useState<CalibrationBaseline>({
+  // Calibration, Thresholds & Modals (mode-scoped)
+  const [demoCalibration, setDemoCalibration] = useState<CalibrationBaseline>({
     baselineZGravity: 1.0,
     zeroOffsetX: 0.0,
     zeroOffsetY: 0.0,
     calibratedAt: new Date().toISOString().slice(0, 16),
     calibratedBy: 'Sarah Jenkins (Tech Lead)',
     tareComplete: true,
+  });
+  const [liveCalibration, setLiveCalibration] = useState<CalibrationBaseline>({
+    baselineZGravity: 0.0,
+    zeroOffsetX: 0.0,
+    zeroOffsetY: 0.0,
+    calibratedAt: '',
+    calibratedBy: '',
+    tareComplete: false,
   });
 
   const [thresholds, setThresholds] = useState<Record<string, number>>({
@@ -606,7 +660,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     actuator_verification_timeout_sec: 3.0,
   });
 
-  const [thresholdHistory, setThresholdHistory] = useState<Array<any>>([
+  const [demoThresholdHistory, setDemoThresholdHistory] = useState<Array<any>>([
     {
       timestamp: '2026-10-21 12:00',
       changedBy: 'Administrator',
@@ -622,6 +676,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       },
     },
   ]);
+  const [liveThresholdHistory, setLiveThresholdHistory] = useState<Array<any>>([]);
 
   const [selectedComponentForInspection, setSelectedComponentForInspection] = useState<AerospaceComponent | null>(null);
   const [viewingComponentModal, setViewingComponentModal] = useState<AerospaceComponent | null>(null);
@@ -632,13 +687,54 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   // Sync DEMO state to localStorage only
   useEffect(() => { saveStoredData(STORAGE_KEYS.COMPONENTS, demoComponents); }, [demoComponents]);
+  useEffect(() => { saveStoredData(STORAGE_KEYS.INSPECTIONS, demoInspections); }, [demoInspections]);
   useEffect(() => { saveStoredData(STORAGE_KEYS.WORK_ORDERS, demoWorkOrders); }, [demoWorkOrders]);
   useEffect(() => { saveStoredData(STORAGE_KEYS.QUARANTINE, demoQuarantineRecords); }, [demoQuarantineRecords]);
   useEffect(() => { saveStoredData(STORAGE_KEYS.ALERTS, demoAlerts); }, [demoAlerts]);
   useEffect(() => { saveStoredData(STORAGE_KEYS.AUDIT, demoAuditLogs); }, [demoAuditLogs]);
 
-  // Audit logging helper (strictly scoped to active operating mode)
+  const fetchGatewayConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/gateway/config');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.config) {
+          setGatewayConfig(prev => ({ ...prev, ...data.config }));
+        }
+      }
+    } catch {
+      // ignore initial config fetch error
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchGatewayConfig();
+  }, [fetchGatewayConfig]);
+
+  const updateGatewayConfig = async (cfg: Partial<GatewayConfig>): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/gateway/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(cfg),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.config) {
+        setGatewayConfig(prev => ({ ...prev, ...data.config }));
+        setLastCommandFeedback(`Gateway configuration updated (${data.config.upstreamBaseUrl})`);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  // Audit logging helper (Demo Mode client audit entries; Live Mode audit records come from PostgreSQL only)
   const logAuditEvent = useCallback((action: string, componentId: string, partNumber: string, details: string) => {
+    if (operatingModeRef.current === 'live') {
+      return;
+    }
     const uniqueSuffix = `${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
     const entry: AuditLogEntry = {
       id: `AUD-${Date.now().toString(36).toUpperCase()}-${uniqueSuffix}`,
@@ -654,11 +750,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       details,
       hash: `SHA256-${Date.now().toString(16)}-${Math.random().toString(36).substring(2, 8)}`,
     };
-    if (operatingModeRef.current === 'demo') {
-      setDemoAuditLogs(prev => [entry, ...prev]);
-    } else {
-      setLiveAuditLogs(prev => [entry, ...prev]);
-    }
+    setDemoAuditLogs(prev => [entry, ...prev]);
   }, [currentUserRole]);
 
   // ---------------------------------------------------------------------------
@@ -707,21 +799,21 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           setDemoLatestPolicyDecision(hs.latest_policy_decision);
         }
         if (hs.latest_camera_inspection) {
-          setLatestCameraInspection(hs.latest_camera_inspection);
+          setDemoLatestCameraInspection(hs.latest_camera_inspection);
         }
         if (hs.camera) {
-          setCameraStatus(hs.camera);
+          setDemoCameraStatus(hs.camera);
         }
       })
       .catch(() => {});
 
-    fetch('/api/camera/status')
+    fetch('/api/camera/status?mode=demo')
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (data?.camera) {
-          setCameraStatus(data.camera);
+          setDemoCameraStatus(data.camera);
           if (data.camera.latest_inspection_result) {
-            setLatestCameraInspection(data.camera.latest_inspection_result);
+            setDemoLatestCameraInspection(data.camera.latest_inspection_result);
           }
         }
       })
@@ -756,8 +848,8 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       const noiseZ = (Math.random() - 0.5) * 0.05;
 
       const sample = handlingAiEngine.addSample(
-        noiseX + calibration.zeroOffsetX,
-        noiseY + calibration.zeroOffsetY,
+        noiseX + demoCalibration.zeroOffsetX,
+        noiseY + demoCalibration.zeroOffsetY,
         1.0 + noiseZ,
         now
       );
@@ -768,7 +860,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     }, 400);
 
     return () => clearInterval(interval);
-  }, [operatingMode, demoEmergencyStopped, calibration]);
+  }, [operatingMode, demoEmergencyStopped, demoCalibration]);
 
   // ---------------------------------------------------------------------------
   // LIVE MODE: Real API Polling (zero dummy/fallback data)
@@ -777,19 +869,24 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (operatingModeRef.current !== 'live') return;
 
     try {
-      const [gwRes, stRes, compRes, handRes, inspRes, evtRes] = await Promise.all([
+      const [gwRes, stRes, compRes, handRes, inspRes, evtRes, altRes, woRes, camRes] = await Promise.all([
         fetch('/api/gateway/ble/telemetry/latest?mode=live').catch(() => null),
         fetch('/api/station/status?mode=live').catch(() => null),
         fetch('/api/components?mode=live').catch(() => null),
         fetch('/api/handling-events?mode=live').catch(() => null),
         fetch('/api/inspections?mode=live').catch(() => null),
         fetch('/api/events?mode=live').catch(() => null),
+        fetch('/api/alerts?mode=live').catch(() => null),
+        fetch('/api/work-orders?mode=live').catch(() => null),
+        fetch('/api/camera/status?mode=live').catch(() => null),
       ]);
 
       if (operatingModeRef.current !== 'live') return;
 
       // 1. Live Gateway Telemetry
+      let gatewayConfigured = Boolean(gatewayConfig.upstreamBaseUrl && gatewayConfig.upstreamBaseUrl.trim().length > 0);
       let gatewayConnected = false;
+      let gatewayStatus: 'ONLINE' | 'WAITING FOR DATA' | 'OFFLINE' | 'NOT CONFIGURED' = gatewayConfigured ? 'OFFLINE' : 'NOT CONFIGURED';
       let gatewayMac: string | null = null;
       let deviceCount = 0;
       let kkmSensorCount = 0;
@@ -808,44 +905,75 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           deviceCount = gwJson.unique_devices_count ?? parsedLiveBeacons.length;
           kkmSensorCount = gwJson.kkm_sensor_count ?? parsedLiveBeacons.filter(d => d.is_kkm).length;
           hasAccelStream = Boolean(gwJson.has_accel_stream || parsedLiveBeacons.some(d => d.has_accel));
+          gatewayStatus = gwJson.gateway_status || (parsedLiveBeacons.length > 0 ? 'ONLINE' : 'WAITING FOR DATA');
 
           setLiveBeacons(parsedLiveBeacons);
           if (lastReceivedAt) {
             const age = Math.max(0, (Date.now() - new Date(lastReceivedAt).getTime()) / 1000);
             setLivePacketAgeSec(Number.isFinite(age) ? Number(age.toFixed(1)) : 0);
             setLiveIsStale(age > (thresholds.stale_telemetry_threshold_sec || 5.0));
+          } else {
+            setLivePacketAgeSec(0);
+            setLiveIsStale(true);
           }
 
           const accelDev = parsedLiveBeacons.find(
             d => d.has_accel && d.accel_x !== undefined && d.accel_y !== undefined && d.accel_z !== undefined
           );
           if (accelDev) {
-            const sample = handlingAiEngine.addSample(
-              Number(accelDev.accel_x),
-              Number(accelDev.accel_y),
-              Number(accelDev.accel_z),
-              Date.now()
-            );
-            setLiveTelemetrySamples(prev => [...prev.slice(-49), sample]);
+            const rawTs = accelDev.last_time
+              ? (accelDev.last_time < 1e12 ? accelDev.last_time * 1000 : accelDev.last_time)
+              : lastReceivedAt
+              ? new Date(lastReceivedAt).getTime()
+              : NaN;
+            if (Number.isFinite(rawTs) && rawTs > 0 && rawTs > lastLiveSampleTsRef.current) {
+              lastLiveSampleTsRef.current = rawTs;
+              const sample = liveHandlingEngineRef.current.addSample(
+                Number(accelDev.accel_x),
+                Number(accelDev.accel_y),
+                Number(accelDev.accel_z),
+                rawTs
+              );
+              setLiveTelemetrySamples(prev => [...prev.slice(-49), sample]);
+            }
           }
         } else {
+          if (gwJson?.gateway_status === 'NOT CONFIGURED') {
+            gatewayConfigured = false;
+            gatewayStatus = 'NOT CONFIGURED';
+          }
           gatewayError = gwJson?.error || 'Live gateway returned unsuccessful status';
           setLiveBeacons([]);
         }
       } else {
-        gatewayError = gwRes ? `Gateway proxy HTTP ${gwRes.status}` : 'Live gateway API unreachable';
+        const errBody = gwRes ? await gwRes.json().catch(() => null) : null;
+        if (errBody?.gateway_status === 'NOT CONFIGURED') {
+          gatewayConfigured = false;
+          gatewayStatus = 'NOT CONFIGURED';
+        }
+        gatewayError = errBody?.error || (gwRes ? `Gateway proxy HTTP ${gwRes.status}` : 'Live gateway API unreachable');
         setLiveBeacons([]);
       }
 
       // 2. Live Station & Hardware Controller Status
+      let controllerConfigured = Boolean(gatewayConfig.esp32ControllerUrl && gatewayConfig.esp32ControllerUrl.trim().length > 0);
       let controllerConnected = false;
+      let controllerStatus: 'ONLINE' | 'OFFLINE' | 'NOT CONFIGURED' = controllerConfigured ? 'OFFLINE' : 'NOT CONFIGURED';
       let databaseConnected = false;
       if (stRes && stRes.ok) {
         const stJson = await stRes.json();
         const st = stJson?.station;
         if (st) {
           databaseConnected = Boolean(st.database_connected);
+          if (st.gateway_configured !== undefined) {
+            gatewayConfigured = Boolean(st.gateway_configured);
+          }
+          if (st.gateway_status) {
+            gatewayStatus = st.gateway_status;
+          }
+          controllerConfigured = Boolean(st.controller?.configured);
           controllerConnected = Boolean(st.controller?.connected);
+          controllerStatus = st.controller?.status || (controllerConnected ? 'ONLINE' : controllerConfigured ? 'OFFLINE' : 'NOT CONFIGURED');
           if (!gatewayConnected && st.gateway_connected) {
             gatewayConnected = true;
             gatewayMac = st.gateway_mac || gatewayMac;
@@ -858,8 +986,8 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
             setLiveEsp32Controller({
               ...DISCONNECTED_LIVE_CONTROLLER,
               controllerId: st.controller.controller_id || 'ESP32-LIVE',
-              firmwareVersion: st.controller.firmware_version || 'LIVE',
-              ipAddress: st.controller.ip_address || 'Connected',
+              firmwareVersion: st.controller.firmware_version || '--',
+              ipAddress: st.controller.ip_address || '--',
               connected: true,
               lastHeartbeatMs: Date.now(),
               physicalEstopActive: Boolean(st.controller.physical_estop_active),
@@ -878,16 +1006,25 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           }
 
           setLiveStationState(
-            controllerConnected
-              ? (st.controller?.physical_estop_active ? 'E_STOP' : 'MONITORING')
-              : gatewayConnected
-              ? 'MONITORING'
-              : 'FAULT'
+            (st.station_state as StationOperationalState) ||
+              (controllerConnected
+                ? (st.controller?.physical_estop_active ? 'E_STOP' : 'MONITORING')
+                : !gatewayConfigured && !controllerConfigured
+                ? 'NOT CONFIGURED'
+                : gatewayConnected
+                ? (deviceCount > 0 ? 'MONITORING' : 'WAITING FOR DATA')
+                : 'OFFLINE')
           );
         }
       } else {
         setLiveEsp32Controller(DISCONNECTED_LIVE_CONTROLLER);
-        setLiveStationState(gatewayConnected ? 'MONITORING' : 'FAULT');
+        setLiveStationState(
+          !gatewayConfigured && !controllerConfigured
+            ? 'NOT CONFIGURED'
+            : gatewayConnected
+            ? (deviceCount > 0 ? 'MONITORING' : 'WAITING FOR DATA')
+            : 'OFFLINE'
+        );
       }
 
       // 3. Real Cloud SQL Components
@@ -899,11 +1036,14 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           name: r.name,
           partNumber: r.partNumber || r.part_number,
           serialNumber: r.serialNumber || r.serial_number,
-          lotNumber: 'DB-LIVE',
+          lotNumber: r.lotNumber || '',
           category: 'Propulsion & Turbomachinery',
-          material: r.material,
-          specifications: `Shock Limit ${r.shockLimitG ?? 2.5}G | Jerk Limit ${r.jerkLimitGs ?? 15}G/s`,
-          weightKg: 1.0,
+          material: r.material || '',
+          specifications:
+            r.shockLimitG !== undefined || r.jerkLimitGs !== undefined
+              ? `Shock Limit ${r.shockLimitG ?? '--'}G | Jerk Limit ${r.jerkLimitGs ?? '--'}G/s`
+              : '',
+          weightKg: r.weightKg ?? 0,
           status:
             r.status === 'QUARANTINED' || r.status === 'Quarantine'
               ? 'Quarantine'
@@ -911,8 +1051,8 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
               ? 'Approved'
               : 'Available',
           lifecycleStage: 'Inspection',
-          currentLocation: r.assignedBeaconMac ? `Beacon ${r.assignedBeaconMac}` : 'Live Station',
-          assignedTechnician: 'Live Backend',
+          currentLocation: r.assignedBeaconMac ? `Beacon ${r.assignedBeaconMac}` : '--',
+          assignedTechnician: r.assignedTechnician || '',
           bleBeaconMac: r.assignedBeaconMac || undefined,
           rfidTagEpc: r.rfidTag || undefined,
           chainOfCustody: [],
@@ -922,13 +1062,13 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         setLiveComponents([]);
       }
 
-      // 4. Real Handling Events
+      // 4. Real Handling Events (Historical DB Records)
       if (handRes && handRes.ok) {
         const handJson = await handRes.json();
         const rows = Array.isArray(handJson?.events) ? handJson.events : [];
         const mapped: HandlingMonitorEvent[] = rows.map((r: any) => ({
           id: r.eventId || String(r.id),
-          timestamp: r.timestamp || new Date().toISOString(),
+          timestamp: r.timestamp || '',
           componentId: r.componentId || '--',
           partNumber: r.componentId || '--',
           beaconMac: r.beaconMac || '--',
@@ -937,30 +1077,36 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           tiltChangeDeg: Number(r.peakTilt ?? 0),
           durationMs: 0,
           rmsVibration: 0,
-          classification: r.riskLevel === 'CRITICAL' ? 'IMPACT' : 'NORMAL_HANDLING',
+          classification:
+            r.riskLevel === 'CRITICAL'
+              ? 'IMPACT'
+              : r.riskLevel === 'ELEVATED'
+              ? 'REPEATED_ROUGH_HANDLING'
+              : 'NORMAL_HANDLING',
           riskLevel: r.riskLevel === 'CRITICAL' ? 'CRITICAL' : r.riskLevel === 'ELEVATED' ? 'MODERATE' : 'LOW',
           status: r.aiDisposition === 'QUARANTINE' ? 'QUARANTINED' : 'INSPECTED',
           verificationStatus: 'VERIFIED',
           aiExplanation: r.aiExplanation || undefined,
+          dataSource: 'LIVE_DB',
         }));
         setLiveHandlingEvents(mapped);
       } else {
         setLiveHandlingEvents([]);
       }
 
-      // 5. Real Inspection Reviews
+      // 5. Real Inspection Reviews (Historical DB Records)
       if (inspRes && inspRes.ok) {
         const inspJson = await inspRes.json();
         const rows = Array.isArray(inspJson?.inspections) ? inspJson.inspections : [];
         const mapped: InspectionRecord[] = rows.map((r: any) => ({
           id: r.inspectionId || String(r.id),
-          componentId: r.componentId,
-          partNumber: r.componentId,
-          serialNumber: r.as9100Code || 'D2-RIG-LOG',
+          componentId: r.componentId || '--',
+          partNumber: r.componentId || '--',
+          serialNumber: r.as9100Code || '',
           type: 'Special Inspection',
           date: r.timestamp ? new Date(r.timestamp).toISOString().slice(0, 16).replace('T', ' ') : '',
-          inspector: r.inspectorName || r.inspectorId || 'Inspector',
-          aiResult: (r.disposition === 'APPROVED' ? 'Normal' : r.disposition === 'QUARANTINE' ? 'Anomaly Detected' : 'Review Required'),
+          inspector: r.inspectorName || r.inspectorId || '--',
+          aiResult: r.disposition === 'APPROVED' ? 'Normal' : r.disposition === 'QUARANTINE' ? 'Anomaly Detected' : 'Review Required',
           humanResult: r.disposition === 'APPROVED' ? 'Approved' : r.disposition === 'QUARANTINE' ? 'Quarantined' : 'Rework Required',
           status: 'Completed',
           imageUri: '',
@@ -979,10 +1125,10 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         const mapped: AuditLogEntry[] = rows.map((r: any) => ({
           id: String(r.id),
           timestamp: r.timestamp ? new Date(r.timestamp).toISOString().slice(0, 16).replace('T', ' ') : '',
-          user: r.performedBy || 'System',
+          user: r.performedBy || '--',
           role: 'Administrator',
-          userId: r.performedBy || 'SYSTEM',
-          userName: r.performedBy || 'System',
+          userId: r.performedBy || '',
+          userName: r.performedBy || '--',
           userRole: 'Administrator',
           action: r.action || 'EVENT',
           componentId: r.entityId || '--',
@@ -995,11 +1141,43 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         setLiveAuditLogs([]);
       }
 
+      // 7. Live Hardware Alerts
+      if (altRes && altRes.ok) {
+        const altJson = await altRes.json();
+        const rows = Array.isArray(altJson?.alerts) ? altJson.alerts : [];
+        setLiveAlerts(rows);
+      } else {
+        setLiveAlerts([]);
+      }
+
+      // 8. Live Work Orders
+      if (woRes && woRes.ok) {
+        const woJson = await woRes.json();
+        const rows = Array.isArray(woJson?.work_orders) ? woJson.work_orders : [];
+        setLiveWorkOrders(rows);
+      } else {
+        setLiveWorkOrders([]);
+      }
+
+      // 9. Live Camera Status
+      if (camRes && camRes.ok) {
+        const camJson = await camRes.json();
+        setLiveCameraStatus(camJson?.camera || null);
+        setLiveLatestCameraInspection(camJson?.camera?.latest_inspection_result || null);
+      } else {
+        setLiveCameraStatus(null);
+        setLiveLatestCameraInspection(null);
+      }
+
       const isConnected = gatewayConnected || controllerConnected;
       setLiveConnectionDetails({
         isConnected,
+        gatewayConfigured,
         gatewayConnected,
+        gatewayStatus,
+        controllerConfigured,
         controllerConnected,
+        controllerStatus,
         databaseConnected,
         hasAccelStream,
         source: gatewayConnected ? 'Aperture Venture Studio BLE Gateway (GET)' : null,
@@ -1011,10 +1189,16 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       });
     } catch (err: any) {
       if (operatingModeRef.current !== 'live') return;
+      const gatewayConfigured = Boolean(gatewayConfig.upstreamBaseUrl && gatewayConfig.upstreamBaseUrl.trim().length > 0);
+      const controllerConfigured = Boolean(gatewayConfig.esp32ControllerUrl && gatewayConfig.esp32ControllerUrl.trim().length > 0);
       setLiveConnectionDetails({
         isConnected: false,
+        gatewayConfigured,
         gatewayConnected: false,
+        gatewayStatus: gatewayConfigured ? 'OFFLINE' : 'NOT CONFIGURED',
+        controllerConfigured,
         controllerConnected: false,
+        controllerStatus: controllerConfigured ? 'OFFLINE' : 'NOT CONFIGURED',
         databaseConnected: false,
         hasAccelStream: false,
         source: null,
@@ -1026,23 +1210,40 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       });
       setLiveBeacons([]);
       setLiveTelemetrySamples([]);
-      setLiveStationState('FAULT');
+      setLiveCameraStatus(null);
+      setLiveLatestCameraInspection(null);
+      setLiveStationState(!gatewayConfigured && !controllerConfigured ? 'NOT CONFIGURED' : 'OFFLINE');
     }
-  }, [thresholds.stale_telemetry_threshold_sec]);
+  }, [thresholds.stale_telemetry_threshold_sec, gatewayConfig.upstreamBaseUrl, gatewayConfig.esp32ControllerUrl]);
 
   useEffect(() => {
     if (operatingMode !== 'live') return;
     setLiveTelemetrySamples([]);
+    liveHandlingEngineRef.current.clearBuffer();
+    lastLiveSampleTsRef.current = 0;
     fetchLiveAll();
-    const interval = setInterval(fetchLiveAll, 2500);
+    const intervalMs = Math.max(1000, gatewayConfig.pollingIntervalMs || 2500);
+    const interval = setInterval(fetchLiveAll, intervalMs);
     return () => clearInterval(interval);
-  }, [operatingMode, fetchLiveAll]);
+  }, [operatingMode, fetchLiveAll, gatewayConfig.pollingIntervalMs]);
 
   const setOperatingMode = (mode: 'demo' | 'live') => {
     setOperatingModeState(mode);
     operatingModeRef.current = mode;
     if (mode === 'live') {
+      liveHandlingEngineRef.current.clearBuffer();
+      lastLiveSampleTsRef.current = 0;
       setLiveTelemetrySamples([]);
+      setLiveBeacons([]);
+      setLiveHandlingEvents([]);
+      setLiveInspections([]);
+      setLiveAuditLogs([]);
+      setLiveLatestModelResult(null);
+      setLiveLatestPolicyDecision(null);
+      setLiveActiveWindowId(null);
+      setLiveDataAgeSec(0);
+      setLiveCameraStatus(null);
+      setLiveLatestCameraInspection(null);
       setLiveQuarantineLatched(false);
       setLiveQuarantineReason(null);
       setLiveQuarantineEventId(null);
@@ -1507,12 +1708,18 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   // Part C1-C5 Camera Service & Automatic Inspection
   const refreshCameraStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/camera/status');
+      const mode = operatingModeRef.current;
+      const res = await fetch(`/api/camera/status?mode=${mode}`);
       const data = await res.json();
       if (data?.camera) {
-        setCameraStatus(data.camera);
-        if (data.camera.latest_inspection_result) {
-          setLatestCameraInspection(data.camera.latest_inspection_result);
+        if (mode === 'live') {
+          setLiveCameraStatus(data.camera);
+          setLiveLatestCameraInspection(data.camera.latest_inspection_result || null);
+        } else {
+          setDemoCameraStatus(data.camera);
+          if (data.camera.latest_inspection_result) {
+            setDemoLatestCameraInspection(data.camera.latest_inspection_result);
+          }
         }
       }
     } catch {
@@ -1528,15 +1735,26 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     camera_online?: boolean;
   }) => {
     try {
-      const res = await fetch('/api/camera/config', {
+      const mode = operatingModeRef.current;
+      if (mode === 'live' && String(cfg.source || '').toUpperCase() === 'SIMULATED') {
+        setLastCommandFeedback('Simulated camera source is disabled in Live Mode.');
+        return;
+      }
+      const res = await fetch(`/api/camera/config?mode=${mode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cfg),
+        body: JSON.stringify({ ...cfg, mode }),
       });
       const data = await res.json();
       if (data?.camera) {
-        setCameraStatus(data.camera);
+        if (mode === 'live') {
+          setLiveCameraStatus(data.camera);
+        } else {
+          setDemoCameraStatus(data.camera);
+        }
         setLastCommandFeedback(`Camera configured: ${data.camera.source} (${data.camera.source_type})`);
+      } else if (data?.error) {
+        setLastCommandFeedback(data.error);
       }
     } catch (err: any) {
       setLastCommandFeedback(err?.message || 'Failed to configure camera');
@@ -1545,11 +1763,17 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const captureCameraReference = async () => {
     try {
-      const compId = components[0]?.id || 'COMP-TB88-001';
-      const res = await fetch('/api/camera/reference', {
+      const mode = operatingModeRef.current;
+      const activeComp = selectedComponentForInspection || (mode === 'live' ? liveComponents[0] : demoComponents[0]);
+      if (mode === 'live' && !activeComp) {
+        setLastCommandFeedback('No live component registered to capture camera reference.');
+        return;
+      }
+      const compId = activeComp?.id || 'COMP-TB88-001';
+      const res = await fetch(`/api/camera/reference?mode=${mode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ component_id: compId }),
+        body: JSON.stringify({ component_id: compId, mode }),
       });
       const data = await res.json();
       if (data?.status === 'SUCCESS') {
@@ -1569,20 +1793,36 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     scenario_override?: string;
   }): Promise<CameraInspectionResult | null> => {
     try {
-      const res = await fetch('/api/camera/inspect', {
+      const mode = operatingModeRef.current;
+      const activeComp = selectedComponentForInspection || (mode === 'live' ? liveComponents[0] : demoComponents[0]);
+      if (mode === 'live' && !activeComp) {
+        setLastCommandFeedback('No live component registered for camera inspection.');
+        return null;
+      }
+      const res = await fetch(`/api/camera/inspect?mode=${mode}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           event_id: opts?.event_id || quarantineEventId || activeWindowId || undefined,
-          component_id: components[0]?.id || 'COMP-TB88-001',
+          component_id: activeComp?.id || 'COMP-TB88-001',
           interval_sec: 0.25,
           operator_confirmed: Boolean(opts?.operator_confirmed),
-          scenario_override: opts?.scenario_override,
+          scenario_override: mode === 'live' ? undefined : opts?.scenario_override,
+          mode,
         }),
       });
-      const data: CameraInspectionResult = await res.json();
-      setLatestCameraInspection(data);
-      if (data.auto_released) {
+      const data = await res.json();
+      if (!res.ok || data?.status === 'ERROR') {
+        setLastCommandFeedback(data?.error || 'Camera inspection unavailable.');
+        return null;
+      }
+      const result: CameraInspectionResult = data;
+      if (mode === 'live') {
+        setLiveLatestCameraInspection(result);
+      } else {
+        setDemoLatestCameraInspection(result);
+      }
+      if (result.auto_released) {
         if (operatingMode === 'demo') {
           setDemoQuarantineLatched(false);
           setDemoQuarantineReason(null);
@@ -1591,27 +1831,27 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           setDemoStationState('READY');
         }
         setLastCommandFeedback(
-          data.auto_release_log_message || 'AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision'
+          result.auto_release_log_message || 'AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision'
         );
         logAuditEvent(
           'AUTO_RELEASE_AFTER_CAMERA_PASS',
-          data.component_id || 'COMP-TB88-001',
-          demoComponents[0]?.partNumber || 'TB-8840-HP',
-          data.auto_release_log_message || 'AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision'
+          result.component_id || activeComp?.id || '',
+          activeComp?.partNumber || '',
+          result.auto_release_log_message || 'AUTO-RELEASE AFTER CAMERA PASS, demonstration only, not an airworthiness decision'
         );
       } else {
         setLastCommandFeedback(
-          data.exception_raised || (data.blocking_reasons && data.blocking_reasons[0]) || 'Camera inspection held component.'
+          result.exception_raised || (result.blocking_reasons && result.blocking_reasons[0]) || 'Camera inspection held component.'
         );
         logAuditEvent(
           'CAMERA_INSPECTION_HOLD',
-          data.component_id || 'COMP-TB88-001',
-          demoComponents[0]?.partNumber || 'TB-8840-HP',
-          `Camera decision=${data.decision} (quality=${data.image_quality}, conf=${data.confidence}). Held in quarantine.`
+          result.component_id || activeComp?.id || '',
+          activeComp?.partNumber || '',
+          `Camera decision=${result.decision} (quality=${result.image_quality}, conf=${result.confidence}). Held in quarantine.`
         );
       }
       await refreshCameraStatus();
-      return data;
+      return result;
     } catch (err: any) {
       setLastCommandFeedback(err?.message || 'Camera inspection failed.');
       return null;
@@ -1629,6 +1869,9 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
       mounting?: string;
     }
   ): Promise<{ success: boolean; run?: any; error?: string }> => {
+    if (operatingModeRef.current === 'live') {
+      return { success: false, error: 'Synthetic collection recording is disabled in Live Mode.' };
+    }
     try {
       const nowMs = Date.now();
       const samples = Array.from({ length: 800 }, (_, i) => {
@@ -1666,7 +1909,7 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
           sample_rate_hz: 400,
           accel_range_g: 16.0,
           unit: 'g',
-          data_source: operatingMode === 'live' ? 'LIVE_HARDWARE' : 'SIMULATED_COLLECTION',
+          data_source: 'SIMULATED_COLLECTION',
           samples,
         }),
       });
@@ -1709,13 +1952,17 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  // Part D3 & D4: Scripted Cycles & Fault Injection
+  // Part D3 & D4: Scripted Cycles & Fault Injection (Demo Mode only)
   const runScriptedCycle = async (cycles: 1 | 10): Promise<ScriptedCycleReport | null> => {
+    if (operatingModeRef.current === 'live') {
+      setLastCommandFeedback('Scripted simulation cycles are disabled in Live Mode.');
+      return null;
+    }
     try {
-      const res = await fetch('/api/station/scripted-cycle', {
+      const res = await fetch('/api/station/scripted-cycle?mode=demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycles, interval_sec: 0.0 }),
+        body: JSON.stringify({ cycles, interval_sec: 0.0, mode: 'demo' }),
       });
       const data: ScriptedCycleReport = await res.json();
       setScriptedCycleReport(data);
@@ -1731,11 +1978,15 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const runFaultInjection = async (faultId?: string): Promise<FaultInjectionReport | null> => {
+    if (operatingModeRef.current === 'live') {
+      setLastCommandFeedback('Fault-injection simulation suite is disabled in Live Mode.');
+      return null;
+    }
     try {
-      const res = await fetch('/api/station/fault-injection/run', {
+      const res = await fetch('/api/station/fault-injection/run?mode=demo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(faultId ? { fault_id: faultId } : {}),
+        body: JSON.stringify(faultId ? { fault_id: faultId, mode: 'demo' } : { mode: 'demo' }),
       });
       const data: FaultInjectionReport = await res.json();
       setFaultInjectionReport(data);
@@ -1917,10 +2168,27 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     }
   };
 
-  // Beacon mapping (Demo Mode local state / Live Mode empty unless assigned to live gateway beacons)
+  // Beacon mapping (Demo Mode local state / Live Mode persisted via PostgreSQL API)
   const assignBeaconMapping = async (mac: string, componentId: string, name: string, partNumber: string): Promise<boolean> => {
-    if (operatingMode !== 'demo') {
-      return false;
+    if (operatingMode === 'live') {
+      try {
+        await fetch(`/api/components/${encodeURIComponent(componentId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assignedBeaconMac: mac }),
+        });
+        await fetch('/api/station/beacons/assign?mode=live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ beacon_mac: mac, component_id: componentId, component_name: name, part_number: partNumber }),
+        }).catch(() => {});
+        setDemoComponents(prev => prev); // no-op
+        await fetchLiveAll();
+        logAuditEvent('BEACON_MAPPING_ASSIGNED', componentId, partNumber, `Live beacon MAC ${mac} mapped to ${componentId} (${name}).`);
+        return true;
+      } catch {
+        return false;
+      }
     }
     try {
       const res = await fetch('/api/station/beacons/assign', {
@@ -1953,6 +2221,10 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         },
       ]);
 
+      setDemoComponents(prev =>
+        prev.map(c => (c.id === componentId ? { ...c, bleBeaconMac: mac } : c))
+      );
+
       logAuditEvent('BEACON_MAPPING_ASSIGNED', componentId, partNumber, `Beacon MAC ${mac} mapped to ${componentId} (${name}).`);
       return true;
     } catch {
@@ -1978,14 +2250,19 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   };
 
   const calibrateStationBaseline = (tareZ: number, offsetX: number, offsetY: number) => {
-    setCalibration({
+    const nextCal: CalibrationBaseline = {
       baselineZGravity: parseFloat(tareZ.toFixed(3)),
       zeroOffsetX: parseFloat(offsetX.toFixed(3)),
       zeroOffsetY: parseFloat(offsetY.toFixed(3)),
       calibratedAt: new Date().toISOString().slice(0, 16),
       calibratedBy: currentUserRole,
       tareComplete: true,
-    });
+    };
+    if (operatingModeRef.current === 'live') {
+      setLiveCalibration(nextCal);
+    } else {
+      setDemoCalibration(nextCal);
+    }
     logAuditEvent(
       'STATION_ORIENTATION_CALIBRATED',
       'STATION_RIG',
@@ -1997,23 +2274,25 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const updateThresholds = (newThresholds: Record<string, number>, changeReason: string, rawThresholdObj?: any) => {
     setThresholds(newThresholds);
     const summary = Object.entries(newThresholds).map(([k, v]) => `${k}=${v}`).join(', ');
-    setThresholdHistory(prev => [
-      {
-        timestamp: new Date().toISOString().slice(0, 16),
-        changedBy: currentUserRole,
-        updatedBy: currentUserRole,
-        changes: `${changeReason} (${summary})`,
-        changeReason,
-        thresholds: rawThresholdObj || {
-          shockThresholdG: newThresholds.shock_threshold_g ?? newThresholds.impact_shock_threshold_g ?? 1.8,
-          criticalThresholdG: newThresholds.critical_threshold_g ?? newThresholds.critical_impact_threshold_g ?? 2.5,
-          jerkThresholdGS: newThresholds.jerk_threshold_g_s ?? newThresholds.jerk_threshold_g_per_sec ?? 12.0,
-          tiltCriticalDeg: newThresholds.tilt_critical_deg ?? 45.0,
-          staleTimeoutSec: newThresholds.stale_threshold_sec ?? newThresholds.stale_telemetry_threshold_sec ?? 5.0,
-        },
+    const entry = {
+      timestamp: new Date().toISOString().slice(0, 16),
+      changedBy: currentUserRole,
+      updatedBy: currentUserRole,
+      changes: `${changeReason} (${summary})`,
+      changeReason,
+      thresholds: rawThresholdObj || {
+        shockThresholdG: newThresholds.shock_threshold_g ?? newThresholds.impact_shock_threshold_g ?? 1.8,
+        criticalThresholdG: newThresholds.critical_threshold_g ?? newThresholds.critical_impact_threshold_g ?? 2.5,
+        jerkThresholdGS: newThresholds.jerk_threshold_g_s ?? newThresholds.jerk_threshold_g_per_sec ?? 12.0,
+        tiltCriticalDeg: newThresholds.tilt_critical_deg ?? 45.0,
+        staleTimeoutSec: newThresholds.stale_threshold_sec ?? newThresholds.stale_telemetry_threshold_sec ?? 5.0,
       },
-      ...prev,
-    ]);
+    };
+    if (operatingModeRef.current === 'live') {
+      setLiveThresholdHistory(prev => [entry, ...prev]);
+    } else {
+      setDemoThresholdHistory(prev => [entry, ...prev]);
+    }
     logAuditEvent('POLICY_THRESHOLDS_UPDATED', 'POLICY_CONFIG', 'D2-POLICY', `Thresholds updated by ${currentUserRole}: ${changeReason}`);
   };
 
@@ -2027,12 +2306,16 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
   const telemetrySamples = operatingMode === 'demo' ? demoTelemetrySamples : liveTelemetrySamples;
   const handlingEvents = operatingMode === 'demo' ? demoHandlingEvents : liveHandlingEvents;
   const beaconMappings = operatingMode === 'demo' ? demoBeaconMappings : [];
+  const cameraStatus = operatingMode === 'demo' ? demoCameraStatus : liveCameraStatus;
+  const latestCameraInspection = operatingMode === 'demo' ? demoLatestCameraInspection : liveLatestCameraInspection;
+  const calibration = operatingMode === 'demo' ? demoCalibration : liveCalibration;
+  const thresholdHistory = operatingMode === 'demo' ? demoThresholdHistory : liveThresholdHistory;
 
   const stationState = operatingMode === 'demo' ? demoStationState : liveStationState;
   const esp32Controller = operatingMode === 'demo' ? demoEsp32Controller : liveEsp32Controller;
   const packetAgeSec = operatingMode === 'demo' ? demoPacketAgeSec : livePacketAgeSec;
   const isStale = operatingMode === 'demo' ? demoIsStale : liveIsStale;
-  const sampleRateHz = operatingMode === 'demo' ? 2.5 : (liveConnectionDetails.hasAccelStream ? 2.5 : 0);
+  const sampleRateHz = operatingMode === 'demo' ? 2.5 : (liveConnectionDetails.hasAccelStream && liveTelemetrySamples.length > 0 ? 2.5 : 0);
   const quarantineLatched = operatingMode === 'demo' ? demoQuarantineLatched : liveQuarantineLatched;
   const quarantineReason = operatingMode === 'demo' ? demoQuarantineReason : liveQuarantineReason;
   const quarantineEventId = operatingMode === 'demo' ? demoQuarantineEventId : liveQuarantineEventId;
@@ -2063,65 +2346,78 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
             id: 'beacon',
             name: 'BLE Beacons',
             hardwareModel: 'Live BLE Advertisements',
-            status: !liveConnectionDetails.gatewayConnected
+            status: !liveConnectionDetails.gatewayConfigured
+              ? 'OFFLINE'
+              : !liveConnectionDetails.gatewayConnected
               ? 'OFFLINE'
               : liveConnectionDetails.hasAccelStream
               ? 'HEALTHY'
               : 'WARNING',
-            detail: !liveConnectionDetails.gatewayConnected
-              ? 'No live gateway connected'
+            detail: !liveConnectionDetails.gatewayConfigured
+              ? 'NOT CONFIGURED'
+              : !liveConnectionDetails.gatewayConnected
+              ? 'OFFLINE'
+              : liveConnectionDetails.deviceCount === 0
+              ? 'WAITING FOR DATA'
               : liveConnectionDetails.hasAccelStream
               ? `${liveConnectionDetails.kkmSensorCount} KKM accelerometer beacon(s) active`
-              : `${liveConnectionDetails.deviceCount} BLE beacon(s) online (no accel frames)`,
-            lastSeen: liveConnectionDetails.lastReceivedAt || 'Offline',
+              : `${liveConnectionDetails.deviceCount} BLE beacon(s) seen (no accel frames)`,
+            lastSeen: liveConnectionDetails.lastReceivedAt || '--',
           },
           gatewayLink: {
             id: 'gateway',
             name: 'BLE Gateway',
-            hardwareModel: liveConnectionDetails.gatewayMac ? `MAC ${liveConnectionDetails.gatewayMac}` : 'Aperture BLE Gateway',
-            status: liveConnectionDetails.gatewayConnected ? 'HEALTHY' : 'OFFLINE',
-            detail: liveConnectionDetails.gatewayConnected ? 'HTTP GET telemetry stream connected' : (liveConnectionDetails.error || 'Disconnected'),
-            lastSeen: liveConnectionDetails.lastReceivedAt || 'Offline',
+            hardwareModel: liveConnectionDetails.gatewayMac ? `MAC ${liveConnectionDetails.gatewayMac}` : 'GAO 217030 BLE Gateway',
+            status: liveConnectionDetails.gatewayStatus === 'ONLINE' ? 'HEALTHY' : liveConnectionDetails.gatewayStatus === 'WAITING FOR DATA' ? 'WARNING' : 'OFFLINE',
+            detail:
+              liveConnectionDetails.gatewayStatus === 'NOT CONFIGURED'
+                ? 'NOT CONFIGURED'
+                : liveConnectionDetails.gatewayStatus === 'WAITING FOR DATA'
+                ? 'WAITING FOR DATA'
+                : liveConnectionDetails.gatewayConnected
+                ? 'ONLINE'
+                : (liveConnectionDetails.error || 'OFFLINE'),
+            lastSeen: liveConnectionDetails.lastReceivedAt || '--',
           },
           backendLink: {
             id: 'backend',
-            name: 'Backend & Cloud SQL',
+            name: 'PostgreSQL Database',
             hardwareModel: 'PostgreSQL 16 + Rules Engine',
             status: liveConnectionDetails.databaseConnected ? 'HEALTHY' : 'OFFLINE',
-            detail: liveConnectionDetails.databaseConnected ? 'Database & API online' : 'Database disconnected',
-            lastSeen: 'Live check',
+            detail: liveConnectionDetails.databaseConnected ? 'ONLINE' : 'OFFLINE',
+            lastSeen: liveConnectionDetails.lastReceivedAt || '--',
           },
           controllerLink: {
             id: 'controller',
             name: 'Station Controller',
             hardwareModel: 'Physical ESP32-WROOM-32',
             status: liveConnectionDetails.controllerConnected ? 'HEALTHY' : 'OFFLINE',
-            detail: liveConnectionDetails.controllerConnected ? 'Hardware heartbeat active' : 'No physical controller connected',
-            lastSeen: liveConnectionDetails.controllerConnected ? 'Just now' : 'Offline',
+            detail: liveConnectionDetails.controllerStatus,
+            lastSeen: liveConnectionDetails.controllerConnected ? (liveConnectionDetails.lastReceivedAt || 'ONLINE') : '--',
           },
           servoLink: {
             id: 'servos',
             name: 'Servo Actuators',
             hardwareModel: '2x MG996R Servos',
             status: liveConnectionDetails.controllerConnected ? 'HEALTHY' : 'OFFLINE',
-            detail: liveConnectionDetails.controllerConnected ? 'Controlled via ESP32' : 'Requires connected controller',
-            lastSeen: liveConnectionDetails.controllerConnected ? 'Just now' : 'Offline',
+            detail: liveConnectionDetails.controllerConnected ? 'ONLINE' : liveConnectionDetails.controllerStatus,
+            lastSeen: liveConnectionDetails.controllerConnected ? 'ONLINE' : '--',
           },
           switchLink: {
             id: 'switches',
             name: 'Limit Switches',
             hardwareModel: '2x ME-8108 (NC)',
             status: liveConnectionDetails.controllerConnected ? 'HEALTHY' : 'OFFLINE',
-            detail: liveConnectionDetails.controllerConnected ? 'Hardware contacts monitored' : 'Requires connected controller',
-            lastSeen: liveConnectionDetails.controllerConnected ? 'Just now' : 'Offline',
+            detail: liveConnectionDetails.controllerConnected ? 'ONLINE' : liveConnectionDetails.controllerStatus,
+            lastSeen: liveConnectionDetails.controllerConnected ? 'ONLINE' : '--',
           },
         };
 
   const hardwareStatus: HardwareConnectionStatus = {
     edgeGatewayConnected: operatingMode === 'demo' ? true : liveConnectionDetails.gatewayConnected,
-    edgeGatewayUrl: operatingMode === 'demo' ? 'Simulated Rig' : 'https://gateway.apertureventurestudio.com/api/v1/gateway/ble/telemetry/latest',
+    edgeGatewayUrl: operatingMode === 'demo' ? 'Simulated Rig' : `${gatewayConfig.upstreamBaseUrl.replace(/\/$/, '')}/latest`,
     esp32ControllerConnected: esp32Controller.connected,
-    esp32ControllerUrl: esp32Controller.ipAddress,
+    esp32ControllerUrl: gatewayConfig.esp32ControllerUrl || esp32Controller.ipAddress,
   };
 
   // Component CRUD helpers (strictly isolated by mode)
@@ -2279,49 +2575,275 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
     return true;
   };
 
+  const editComponent = async (id: string, updates: Partial<AerospaceComponent>): Promise<boolean> => {
+    if (operatingMode === 'live') {
+      try {
+        const res = await fetch(`/api/components/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: updates.name,
+            partNumber: updates.partNumber,
+            serialNumber: updates.serialNumber,
+            material: updates.material || updates.materialAlloy,
+            status: updates.status,
+            assignedBeaconMac: updates.bleBeaconMac,
+            rfidTag: updates.rfidTagEpc,
+          }),
+        });
+        await fetchLiveAll();
+        logAuditEvent('COMPONENT_UPDATED', id, updates.partNumber || 'N/A', `Component ${id} updated in Live registry.`);
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
+
+    setDemoComponents(prev =>
+      prev.map(c => (c.id === id ? { ...c, ...updates } : c))
+    );
+    logAuditEvent('COMPONENT_UPDATED', id, updates.partNumber || 'N/A', `Component ${id} updated by ${currentUserRole}.`);
+    return true;
+  };
+
   const addWorkOrder = (wo: Partial<WorkOrder>) => {
+    const isLive = operatingModeRef.current === 'live';
     const newWo: WorkOrder = {
       id: `WO-${Date.now().toString().slice(-4)}`,
-      componentId: wo.componentId || components[0]?.id || 'UNASSIGNED',
-      partNumber: wo.partNumber || components[0]?.partNumber || 'N/A',
-      title: wo.title || 'Handling Breach Inspection',
+      componentId: wo.componentId || components[0]?.id || (isLive ? '' : 'UNASSIGNED'),
+      partNumber: wo.partNumber || components[0]?.partNumber || (isLive ? '' : 'N/A'),
+      title: wo.title || (isLive ? 'Inspection Task' : 'Handling Breach Inspection'),
+      workType: wo.workType || (wo.title as any) || (isLive ? 'Inspection' : 'Pre-flight NDT Inspection'),
       type: wo.type || 'Inspection',
-      priority: wo.priority || 'High',
-      status: 'Open',
-      assignedTo: wo.assignedTo || 'Sarah Jenkins',
+      priority: wo.priority || 'MEDIUM',
+      status: wo.status || 'Open',
+      assignedTo: wo.assignedTo || wo.assignedEngineer || (isLive ? '' : 'Sarah Jenkins'),
+      assignedEngineer: wo.assignedEngineer || wo.assignedTo || (isLive ? '' : 'Sarah Jenkins'),
+      assignedArea: wo.assignedArea || gatewayConfig.stationId || 'D2-STATION-01',
+      inspectionRequirement: wo.inspectionRequirement || '',
       createdDate: new Date().toISOString().slice(0, 10),
-      dueDate: wo.dueDate || new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10),
+      dueDate: wo.dueDate || (isLive ? '' : new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10)),
       description: wo.description || '',
+      notes: wo.notes || wo.description || '',
     };
-    if (operatingMode === 'live') {
-      setLiveWorkOrders(prev => [newWo, ...prev]);
+    if (isLive) {
+      fetch('/api/work-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newWo),
+      })
+        .then(() => fetchLiveAll())
+        .catch(() => {});
     } else {
       setDemoWorkOrders(prev => [newWo, ...prev]);
     }
     logAuditEvent('WORK_ORDER_ISSUED', newWo.componentId, newWo.partNumber, `Work order ${newWo.id} issued: ${newWo.title}`);
   };
 
+  const updateWorkOrderStatus = async (id: string, status: WorkOrder['status'], notes?: string) => {
+    if (operatingMode === 'live') {
+      await fetch(`/api/work-orders/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, ...(notes !== undefined ? { notes } : {}) }),
+      }).catch(() => {});
+      await fetchLiveAll();
+    } else {
+      setDemoWorkOrders(prev =>
+        prev.map(w => (w.id === id ? { ...w, status, ...(notes !== undefined ? { notes } : {}) } : w))
+      );
+    }
+    logAuditEvent('WORK_ORDER_STATUS_UPDATED', id, 'WORK-ORDER', `Work order ${id} status updated to ${status}.`);
+  };
+
+  const editWorkOrder = async (id: string, updates: Partial<WorkOrder>) => {
+    if (operatingMode === 'live') {
+      await fetch(`/api/work-orders/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      }).catch(() => {});
+      await fetchLiveAll();
+    } else {
+      setDemoWorkOrders(prev => prev.map(w => (w.id === id ? { ...w, ...updates } : w)));
+    }
+    logAuditEvent('WORK_ORDER_UPDATED', id, updates.partNumber || 'WORK-ORDER', `Work order ${id} details updated.`);
+  };
+
   const acknowledgeAlert = (id: string) => {
     const updater = (prev: SystemAlert[]) => prev.map(a => (a.id === id ? { ...a, acknowledged: true, acknowledgedBy: currentUserRole } : a));
-    if (operatingMode === 'live') setLiveAlerts(updater);
-    else setDemoAlerts(updater);
+    if (operatingMode === 'live') {
+      setLiveAlerts(updater);
+      fetch(`/api/alerts/${encodeURIComponent(id)}/acknowledge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: currentUserRole }),
+      }).catch(() => {});
+    } else {
+      setDemoAlerts(updater);
+      logAuditEvent('ALERT_ACKNOWLEDGED', id, 'ALERT', `Alert ${id} acknowledged by ${currentUserRole}.`);
+    }
+  };
+
+  const resolveAlert = async (id: string, notes?: string) => {
+    if (operatingMode === 'live') {
+      setLiveAlerts(prev => prev.filter(a => a.id !== id));
+      await fetch(`/api/alerts/${encodeURIComponent(id)}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: currentUserRole, notes: notes || '' }),
+      }).catch(() => {});
+      await fetchLiveAll();
+    } else {
+      setDemoAlerts(prev => prev.filter(a => a.id !== id));
+      logAuditEvent('ALERT_RESOLVED', id, 'ALERT', `Alert ${id} resolved by ${currentUserRole}. ${notes || ''}`);
+    }
   };
 
   const dismissAlert = (id: string) => {
     const updater = (prev: SystemAlert[]) => prev.filter(a => a.id !== id);
-    if (operatingMode === 'live') setLiveAlerts(updater);
-    else setDemoAlerts(updater);
+    if (operatingMode === 'live') {
+      setLiveAlerts(updater);
+      fetch(`/api/alerts/${encodeURIComponent(id)}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user: currentUserRole, notes: 'Dismissed from header popover' }),
+      }).catch(() => {});
+    } else {
+      setDemoAlerts(updater);
+    }
+  };
+
+  const submitHumanInspectionReview = async (input: {
+    componentId: string;
+    eventId?: string;
+    decision: 'APPROVED' | 'FURTHER_INSPECTION' | 'HOLD';
+    notes: string;
+    inspectorName?: string;
+  }): Promise<{ success: boolean; error?: string }> => {
+    const isLive = operatingModeRef.current === 'live';
+    const comp = getComponentById(input.componentId);
+    const partNumber = comp?.partNumber || (isLive ? '' : 'TB-8840-HP');
+    const serialNumber = comp?.serialNumber || (isLive ? '' : 'SN-D2-001');
+    const inspector = input.inspectorName?.trim() || currentUserRole;
+    const isAuthorized = currentUserRole === 'Quality Inspector' || currentUserRole === 'Administrator';
+
+    if (input.decision === 'APPROVED' && !isAuthorized) {
+      return { success: false, error: 'Only Quality Inspector or Administrator roles can approve inspection release.' };
+    }
+    if (isLive && !input.componentId?.trim()) {
+      return { success: false, error: 'A registered component must be selected in Live Mode.' };
+    }
+
+    const mappedDisposition =
+      input.decision === 'APPROVED'
+        ? 'APPROVED'
+        : input.decision === 'FURTHER_INSPECTION'
+        ? 'REINSPECT'
+        : 'QUARANTINE';
+
+    const newRecord: InspectionRecord = {
+      id: `INSP-${Date.now().toString(36).toUpperCase()}`,
+      componentId: input.componentId,
+      partNumber,
+      serialNumber,
+      type: 'Special Inspection',
+      date: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      aiResult:
+        latestModelResult?.classification === 'NORMAL_HANDLING'
+          ? 'Normal'
+          : latestModelResult?.classification === 'IMPACT'
+          ? 'Anomaly Detected'
+          : 'Review Required',
+      humanResult:
+        input.decision === 'APPROVED'
+          ? 'Approved'
+          : input.decision === 'FURTHER_INSPECTION'
+          ? 'Rework Required'
+          : 'Quarantined',
+      inspector,
+      status:
+        input.decision === 'APPROVED'
+          ? 'Completed'
+          : input.decision === 'FURTHER_INSPECTION'
+          ? 'Pending Review'
+          : 'Quarantined',
+      imageUri:
+        cameraStatus?.latest_preview_frame?.image_data_url ||
+        latestCameraInspection?.frames?.[0]?.image_data_url ||
+        comp?.imageUri ||
+        '',
+      workOrderId: input.eventId || activeWindowId || undefined,
+      findings: [],
+      notes: input.notes || `Human inspection disposition: ${input.decision}.`,
+    };
+
+    try {
+      const resp = await fetch(`/api/inspections/disposition?mode=${isLive ? 'live' : 'demo'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          inspection_id: newRecord.id,
+          component_id: input.componentId,
+          disposition: mappedDisposition,
+          inspector_name: inspector,
+          findings: newRecord.notes,
+          mode: isLive ? 'live' : 'demo',
+        }),
+      });
+      if (isLive && !resp.ok) {
+        const errData = await resp.json().catch(() => ({}));
+        return { success: false, error: errData?.error || 'Failed to record live inspection review.' };
+      }
+
+      if (operatingMode === 'live') {
+        await fetchLiveAll();
+      } else {
+        setDemoInspections(prev => [newRecord, ...prev]);
+        const nextCompStatus: AerospaceComponent['status'] =
+          input.decision === 'APPROVED'
+            ? 'Approved'
+            : input.decision === 'FURTHER_INSPECTION'
+            ? 'In Inspection'
+            : 'Quarantine';
+        updateComponentStatus(input.componentId, nextCompStatus, newRecord.notes);
+
+        if (input.decision === 'APPROVED' && quarantineLatched) {
+          await clearQuarantineByInspector(
+            inspector,
+            'QA-D2-REVIEW',
+            'RELEASE_AUTHORIZED',
+            input.notes || 'Approved via AI Inspection workspace after visual & handling evidence review.'
+          );
+        } else if (input.decision === 'HOLD') {
+          setDemoQuarantineLatched(true);
+          setDemoQuarantineReason(input.notes || 'Held by quality reviewer after inspection.');
+          setDemoStationState('INSPECTION_REQUIRED');
+        }
+      }
+
+      logAuditEvent(
+        'HUMAN_INSPECTION_REVIEWED',
+        input.componentId,
+        partNumber,
+        `Reviewer ${inspector} recorded ${input.decision}. Notes: ${newRecord.notes}`
+      );
+      setLastCommandFeedback(`Inspection ${newRecord.id} recorded (${input.decision}).`);
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to submit inspection review.' };
+    }
   };
 
   const resetDemoData = () => {
     if (operatingMode !== 'demo') return;
     resetAllDemoData();
     setDemoComponents(SEED_COMPONENTS);
+    setDemoInspections(SEED_INSPECTIONS);
     setDemoWorkOrders(SEED_WORK_ORDERS);
     setDemoQuarantineRecords(SEED_QUARANTINE_RECORDS);
     setDemoAlerts(SEED_ALERTS);
     setDemoAuditLogs(SEED_AUDIT_LOGS);
-    setDemoInspections([]);
     setDemoHandlingEvents(INITIAL_DEMO_HANDLING_EVENTS);
     setDemoBeaconMappings(INITIAL_DEMO_BEACON_MAPPINGS);
     setDemoQuarantineLatched(false);
@@ -2345,6 +2867,10 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         setAiConfidenceThreshold,
         theme,
         setTheme,
+        stationId: gatewayConfig.stationId || 'D2-STATION-01',
+        gatewayConfig,
+        fetchGatewayConfig,
+        updateGatewayConfig,
         operatingMode,
         setOperatingMode,
         isLiveConnected: liveConnectionDetails.isConnected,
@@ -2409,9 +2935,11 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         components,
         getComponentById,
         updateComponentStatus,
+        editComponent,
         addComponent,
         inspections,
         addInspectionRecord,
+        submitHumanInspectionReview,
         selectedComponentForInspection,
         setSelectedComponentForInspection,
         telemetrySamples,
@@ -2420,8 +2948,11 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         dispositionQuarantineRecord,
         workOrders,
         addWorkOrder,
+        updateWorkOrderStatus,
+        editWorkOrder,
         alerts,
         acknowledgeAlert,
+        resolveAlert,
         dismissAlert,
         auditLogs,
         logAuditEvent,
@@ -2448,15 +2979,32 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
         },
         calibrationBaseline: {
           zeroOffsetG: calibration.zeroOffsetX || 0.0,
-          restingMagnitudeG: calibration.baselineZGravity || 1.0,
+          restingMagnitudeG: operatingMode === 'demo' ? (calibration.baselineZGravity || 1.0) : calibration.baselineZGravity,
           pitchBaselineDeg: 0.0,
           rollBaselineDeg: 0.0,
-          calibratedAt: calibration.calibratedAt || Date.now(),
+          calibratedAt: calibration.calibratedAt || (operatingMode === 'demo' ? Date.now() : ''),
         },
         calibrateBaseline: () => {
           calibrateStationBaseline(1.0, 0.0, 0.0);
         },
-        latestFeatures: handlingAiEngine.extractFeatures(),
+        latestFeatures:
+          operatingMode === 'demo'
+            ? handlingAiEngine.extractFeatures()
+            : liveTelemetrySamples.length > 0
+            ? liveHandlingEngineRef.current.extractFeatures()
+            : {
+                peakG: 0,
+                minG: 0,
+                peakToPeakG: 0,
+                peakJerk: 0,
+                meanG: 0,
+                rmsVibration: 0,
+                impactDurationMs: 0,
+                tiltChangeDeg: 0,
+                shockIndex: 0,
+                pulseDurationSec: 0,
+                peakCount: 0,
+              },
         policyThresholds: {
           shockThresholdG: thresholds['shock_threshold_g'] || 2.2,
           criticalThresholdG: thresholds['critical_threshold_g'] || 2.5,

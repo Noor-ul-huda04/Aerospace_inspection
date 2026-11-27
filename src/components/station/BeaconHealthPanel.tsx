@@ -27,10 +27,10 @@ export const BeaconHealthPanel: React.FC = () => {
   } = useAerospace();
 
   const [showMappingModal, setShowMappingModal] = useState(false);
-  const [newMac, setNewMac] = useState('E1:22:33:44:55:66');
-  const [newCompId, setNewCompId] = useState('COMP-ENG-7701');
-  const [newCompName, setNewCompName] = useState('Titanium Compressor Stator Vane');
-  const [newPartNum, setNewPartNum] = useState('SV-7701-TI');
+  const [newMac, setNewMac] = useState('');
+  const [newCompId, setNewCompId] = useState('');
+  const [newCompName, setNewCompName] = useState('');
+  const [newPartNum, setNewPartNum] = useState('');
   const [mappingError, setMappingError] = useState<string | null>(null);
 
   const handleAddMapping = (e: React.FormEvent) => {
@@ -39,6 +39,10 @@ export const BeaconHealthPanel: React.FC = () => {
     const res = assignBeaconToComponent(newMac, newCompId, newCompName, newPartNum);
     if (res.success) {
       setShowMappingModal(false);
+      setNewMac('');
+      setNewCompId('');
+      setNewCompName('');
+      setNewPartNum('');
     } else {
       setMappingError(res.error || 'Failed to map beacon.');
     }
@@ -46,29 +50,46 @@ export const BeaconHealthPanel: React.FC = () => {
 
   // LIVE MODE: Display only genuine beacons received from connected gateway API
   if (operatingMode === 'live') {
+    const hasKkm = liveBeacons.some((b) => b.is_kkm);
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4 text-slate-900 dark:text-slate-100">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
           <div className="flex items-center gap-2">
-            <Radio className="w-5 h-5 text-emerald-500" />
+            <Radio className={`w-5 h-5 ${liveBeacons.length > 0 ? 'text-emerald-500' : 'text-slate-400'}`} />
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Live BLE Beacons ({liveBeacons.length})
             </h2>
           </div>
-          {liveConnectionDetails.gatewayMac && (
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-              GW: {liveConnectionDetails.gatewayMac}
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
+                liveConnectionDetails.gatewayStatus === 'ONLINE' && liveBeacons.length > 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : liveConnectionDetails.gatewayStatus === 'OFFLINE'
+                  ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                  : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+              }`}
+            >
+              {liveConnectionDetails.gatewayConnected && liveBeacons.length === 0
+                ? 'WAITING FOR DATA'
+                : liveConnectionDetails.gatewayStatus}
             </span>
-          )}
-        </div>
-
-        <div className="px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-mono text-amber-800 dark:text-amber-300">
-          KKM S5 (~2.5 Hz): identity, battery, tilt &amp; slow telemetry only &mdash; short impact peaks may be missed; inspection-grade decision unavailable.
+            {hasKkm && (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                ~2.5 Hz ID/Tilt
+              </span>
+            )}
+            {liveConnectionDetails.gatewayMac && (
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                GW: {liveConnectionDetails.gatewayMac}
+              </span>
+            )}
+          </div>
         </div>
 
         {liveBeacons.length === 0 ? (
           <div className="p-6 text-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
-            No live BLE beacons received from connected API.
+            No live data available.
           </div>
         ) : (
           <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
@@ -121,30 +142,29 @@ export const BeaconHealthPanel: React.FC = () => {
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-4 text-slate-900 dark:text-slate-100">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3 gap-2">
         <div className="flex items-center gap-2">
           <Radio className="w-5 h-5 text-sky-500 dark:text-sky-400" />
           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-            BLE Beacon &amp; Component Registry
+            BLE Beacon Health
           </h2>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+            ~2.5 Hz ID/Tilt
+          </span>
         </div>
         <button
           onClick={() => setShowMappingModal(true)}
           className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300 dark:border-slate-700 text-xs font-medium rounded-lg border flex items-center gap-1 transition-colors cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          Map New Beacon
+          Map Beacon
         </button>
-      </div>
-
-      <div className="px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] font-mono text-amber-800 dark:text-amber-300">
-        KKM S5 (~2.5 Hz): identity, battery &amp; tilt only &mdash; short impact peaks may be missed; inspection-grade decision unavailable.
       </div>
 
       {/* Main Active Beacon Card */}
       {!activeMapping ? (
         <div className="p-6 text-center rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-xs text-slate-500">
-          No beacon mappings configured. Click "Map New Beacon" to assign a simulated beacon.
+          No beacons mapped.
         </div>
       ) : (
         <div className="bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
@@ -234,7 +254,7 @@ export const BeaconHealthPanel: React.FC = () => {
       {beaconMappings.length > 1 && (
         <div className="space-y-1.5">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold">
-            Registered Beacons in Demo Pool ({beaconMappings.length})
+            Mapped Beacons ({beaconMappings.length})
           </div>
           <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
             {beaconMappings.map((m) => (
@@ -283,7 +303,6 @@ export const BeaconHealthPanel: React.FC = () => {
                   value={newMac}
                   onChange={(e) => setNewMac(e.target.value)}
                   required
-                  placeholder="AA:BB:CC:DD:EE:FF"
                   className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-200 font-mono"
                 />
               </div>
@@ -294,7 +313,6 @@ export const BeaconHealthPanel: React.FC = () => {
                   value={newCompId}
                   onChange={(e) => setNewCompId(e.target.value)}
                   required
-                  placeholder="COMP-XXX-001"
                   className="w-full px-3 py-1.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-slate-200 font-mono"
                 />
               </div>

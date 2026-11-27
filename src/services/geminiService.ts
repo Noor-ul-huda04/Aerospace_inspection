@@ -12,6 +12,7 @@ export interface InspectRequest {
   material: string;
   spec?: string;
   userThreshold?: number;
+  mode?: 'demo' | 'live';
 }
 
 export interface InspectResult extends GeminiInspectionResponse {
@@ -54,6 +55,9 @@ export async function inspectComponentWithGemini(request: InspectRequest): Promi
       },
     };
   } catch (err: any) {
+    if (request.mode === 'live') {
+      throw new Error(err?.message || 'Live inspection API unavailable.');
+    }
     console.warn('Inspection API call fallback to client demo model:', err);
     // Graceful offline fallback with clear DEMO MODE indicator
     const fallbackFindings: InspectionFinding[] = [
@@ -96,6 +100,7 @@ export async function explainHandlingEventWithGemini(features: {
   durationMs?: number;
   rmsVibration?: number;
   classification?: string;
+  mode?: 'demo' | 'live';
 }): Promise<HandlingEventExplanation> {
   try {
     const response = await fetch('/api/explain-event', {
@@ -110,6 +115,9 @@ export async function explainHandlingEventWithGemini(features: {
 
     return await response.json();
   } catch (err: any) {
+    if (features.mode === 'live') {
+      throw new Error(err?.message || 'Live event explanation service unavailable.');
+    }
     const isHigh = features.peakG >= 2.5 || features.peakJerk >= 12.0 || features.tiltChangeDeg >= 45.0;
     return {
       summary: isHigh
@@ -132,6 +140,7 @@ export async function compareWithReferenceGemini(payload: {
   currentImage: string;
   partNumber: string;
   partName: string;
+  mode?: 'demo' | 'live';
 }): Promise<ReferenceComparison & { isDemoMode?: boolean }> {
   try {
     const response = await fetch('/api/compare-reference', {
@@ -147,6 +156,9 @@ export async function compareWithReferenceGemini(payload: {
 
     return await response.json();
   } catch (err: any) {
+    if (payload.mode === 'live') {
+      throw new Error(err?.message || 'Live reference comparison unavailable.');
+    }
     return {
       hasDifferences: true,
       summary:

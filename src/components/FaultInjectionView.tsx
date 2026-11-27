@@ -74,10 +74,11 @@ const FAULT_CATALOG: Array<{ id: string; name: string; expected: string }> = [
 ];
 
 export const FaultInjectionView: React.FC = () => {
-  const { faultInjectionReport, runFaultInjection } = useAerospace();
+  const { operatingMode, faultInjectionReport, runFaultInjection } = useAerospace();
   const [runningAll, setRunningAll] = useState(false);
   const [runningSingleId, setRunningSingleId] = useState<string | null>(null);
   const [singleResults, setSingleResults] = useState<Record<string, FaultInjectionItem>>({});
+  const isLiveMode = operatingMode === 'live';
 
   const handleRunAll = async () => {
     setRunningAll(true);
@@ -127,16 +128,11 @@ export const FaultInjectionView: React.FC = () => {
     <div className="space-y-6 max-w-6xl mx-auto pb-12 font-sans">
       {/* Header Banner */}
       <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="w-5 h-5 text-rose-500" />
-            <h1 className="text-lg font-bold text-slate-900 dark:text-white">
-              Fault-Injection Verification Suite (12 D2 Safety &amp; Sensor Checks)
-            </h1>
-          </div>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-            Executes each fault in an isolated station sandbox and verifies fail-closed interlocks, limit-switch timeouts, camera quality retries, E-Stop session resets, and persisted latch survival across restarts.
-          </p>
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="w-5 h-5 text-rose-500" />
+          <h1 className="text-base font-bold text-slate-900 dark:text-white">
+            Fault-Injection Verification (12 Checks)
+          </h1>
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
@@ -154,20 +150,26 @@ export const FaultInjectionView: React.FC = () => {
 
           <button
             onClick={handleRunAll}
-            disabled={runningAll}
-            className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer shadow-sm disabled:opacity-50"
+            disabled={runningAll || isLiveMode}
+            className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-2 transition cursor-pointer shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {runningAll ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 fill-current" />}
-            <span>{runningAll ? 'Running 12 Fault Checks...' : 'Run All 12 Fault Tests'}</span>
+            <span>{runningAll ? 'Running...' : 'Run All 12 Tests'}</span>
           </button>
         </div>
       </div>
+
+      {isLiveMode && (
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs font-mono text-amber-900 dark:text-amber-200">
+          Simulation and synthetic fault-injection tests are disabled in Live Mode.
+        </div>
+      )}
 
       {/* Results Table */}
       <div className="bg-white dark:bg-[#0c1322] border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            Expected vs. Actual Verification Matrix
+            Verification Matrix
           </span>
           {faultInjectionReport && (
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
@@ -222,8 +224,8 @@ export const FaultInjectionView: React.FC = () => {
                   <td className="py-3 px-4 text-right">
                     <button
                       onClick={() => handleRunSingle(row.id)}
-                      disabled={runningAll || runningSingleId === row.id}
-                      className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-mono text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                      disabled={isLiveMode || runningAll || runningSingleId === row.id}
+                      className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 font-mono text-[11px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {runningSingleId === row.id ? 'Running...' : 'Run Test'}
                     </button>

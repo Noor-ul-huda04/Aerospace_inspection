@@ -13,7 +13,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { requireAuth, AuthRequest } from './src/middleware/auth.ts';
 import {
   getOrCreateUser,
-  seedInitialDataIfEmpty,
+  cleanupSeededDemoRows,
   getComponents as dbGetComponents,
   getComponentById as dbGetComponentById,
   insertComponent as dbInsertComponent,
@@ -54,8 +54,8 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '25mb' }));
 
-// Initialize persistent tables with certified data on server launch
-seedInitialDataIfEmpty().catch((e) => console.warn('Database initial seed note:', e.message));
+// Clean up legacy auto-seeded demo rows so PostgreSQL contains real records only
+cleanupSeededDemoRows().catch((e) => console.warn('Database cleanup note:', e.message));
 
 // Authentication synchronization endpoint
 app.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res) => {
@@ -124,11 +124,30 @@ function callPythonBridge(action: string, payload: any = {}): Promise<any> {
 // -----------------------------------------------------------------------------
 
 const APERTURE_GATEWAY_BASE = 'https://gateway.apertureventurestudio.com/api/v1/gateway/ble/telemetry';
+let gatewayRuntimeConfig = {
+  upstreamBaseUrl: process.env.D2_GATEWAY_BASE_URL || APERTURE_GATEWAY_BASE,
+  gaoWebhookEndpoint: '/api/gateway/gao-upload',
+  pollingIntervalMs: 2500,
+  esp32ControllerUrl: process.env.D2_ESP32_URL || '',
+  stationId: 'D2-STATION-01',
+};
+
 let latestGatewayCache: {
   timestamp: number;
   data: any;
   devices: any[];
 } | null = null;
+
+function hasGatewayConfigured(): boolean {
+  return Boolean(gatewayRuntimeConfig.upstreamBaseUrl && gatewayRuntimeConfig.upstreamBaseUrl.trim().length > 0);
+}
+
+function hasControllerConfigured(): boolean {
+  return Boolean(
+    (gatewayRuntimeConfig.esp32ControllerUrl && gatewayRuntimeConfig.esp32ControllerUrl.trim().length > 0) ||
+      liveControllerState.lastHeartbeatMs > 0
+  );
+}
 
 /**
  * Fetch latest BLE telemetry from Aperture Venture Studio Gateway (STRICTLY GET METHOD ONLY)
@@ -208,7 +227,19 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
       });
     }
 
-    const upstreamUrl = `${APERTURE_GATEWAY_BASE}/latest`;
+    if (!hasGatewayConfigured()) {
+      return res.status(503).json({
+        success: false,
+        gateway_connected: false,
+        gateway_status: 'NOT CONFIGURED',
+        error: 'Gateway URL is not configured.',
+        method_used: 'GET',
+        devices: [],
+        mode: 'live',
+      });
+    }
+
+    const upstreamUrl = `${gatewayRuntimeConfig.upstreamBaseUrl.replace(/\/$/, '')}/latest`;
     const response = await fetch(upstreamUrl, {
       method: 'GET',
       headers: {
@@ -244,7 +275,7 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
     }
     const objs = payload?.data?.data?.obj || [];
     const gmac = payload?.data?.data?.gmac || null;
-    const receivedAt = payload?.data?.received_at || new Date().toISOString();
+    const receivedAt = payload?.data?.received_at || null;
 
     // Parse and summarize unique BLE beacon devices strictly from genuine packet fields
     const deviceMap = new Map<string, any>();
@@ -314,20 +345,22 @@ app.get('/api/gateway/ble/telemetry/latest', async (req, res) => {
       devices: parsedDevices,
     };
 
+    const hasAccelStream = parsedDevices.some(d => d.has_accel);
     res.json({
       success: true,
       gateway_connected: true,
+      gateway_status: parsedDevices.length > 0 ? 'ONLINE' : 'WAITING FOR DATA',
       source: 'Aperture Venture Studio Gateway (Live Mode)',
       method_used: 'GET',
       upstream_url: upstreamUrl,
       gateway_mac: gmac,
       received_at: receivedAt,
-      sample_rate_hz: 2.5,
+      sample_rate_hz: hasAccelStream ? 2.5 : 0,
       low_rate_warning: 'short impact peaks may be missed; inspection-grade decision unavailable',
       total_packets: objs.length,
       unique_devices_count: parsedDevices.length,
       kkm_sensor_count: parsedDevices.filter(d => d.is_kkm).length,
-      has_accel_stream: parsedDevices.some(d => d.has_accel),
+      has_accel_stream: hasAccelStream,
       devices: parsedDevices,
       mode: 'live',
     });
@@ -368,12 +401,25 @@ app.get('/api/gateway/ble/telemetry/history', async (req, res) => {
       });
     }
 
-    const upstreamUrl = `${APERTURE_GATEWAY_BASE}/history`;
+    if (!hasGatewayConfigured()) {
+      return res.status(503).json({
+        success: false,
+        gateway_status: 'NOT CONFIGURED',
+        error: 'Gateway URL is not configured.',
+        method_used: 'GET',
+        count: 0,
+        data: [],
+        mode: 'live',
+      });
+    }
+
+    const upstreamUrl = `${gatewayRuntimeConfig.upstreamBaseUrl.replace(/\/$/, '')}/history`;
     const response = await fetch(upstreamUrl, {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
       },
+      signal: AbortSignal.timeout(5000),
     });
 
     if (!response.ok) {
@@ -424,19 +470,49 @@ app.post('/api/gateway/gao-upload', async (req, res) => {
 
 // Gateway status, IP, MAC, connection status, packet throughput
 app.get('/api/gateway/status', async (req, res) => {
-  // If we have live Aperture gateway stream, integrate it
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
+
   let apertureLive: any = null;
   try {
-    if (latestGatewayCache && Date.now() - latestGatewayCache.timestamp < 10000) {
+    if (hasGatewayConfigured() && latestGatewayCache && Date.now() - latestGatewayCache.timestamp < 10000) {
       apertureLive = {
         connected: true,
-        gateway_mac: latestGatewayCache.data?.data?.data?.gmac || '304A2657BF44',
-        received_at: latestGatewayCache.data?.data?.received_at,
+        gateway_mac: latestGatewayCache.data?.data?.data?.gmac || null,
+        received_at: latestGatewayCache.data?.data?.received_at || null,
         devices_online: latestGatewayCache.devices.length,
       };
     }
-  } catch (e) {
+  } catch {
     // ignore
+  }
+
+  if (requestedMode === 'live') {
+    const gatewayStatus = !hasGatewayConfigured()
+      ? 'NOT CONFIGURED'
+      : apertureLive
+      ? apertureLive.devices_online > 0
+        ? 'ONLINE'
+        : 'WAITING FOR DATA'
+      : 'OFFLINE';
+    return res.json({
+      status: 'SUCCESS',
+      mode: 'live',
+      data: {
+        gateway_connected: Boolean(apertureLive),
+        gateway_configured: hasGatewayConfigured(),
+        gateway_status: gatewayStatus,
+        aperture_gateway: apertureLive
+          ? {
+              status: gatewayStatus,
+              endpoint: `${gatewayRuntimeConfig.upstreamBaseUrl.replace(/\/$/, '')}/latest`,
+              method: 'GET',
+              gmac: apertureLive.gateway_mac,
+              last_received: apertureLive.received_at,
+              active_beacons: apertureLive.devices_online,
+            }
+          : null,
+      },
+    });
   }
 
   const result = await callPythonBridge('get_gateway_status');
@@ -453,6 +529,49 @@ app.get('/api/gateway/status', async (req, res) => {
     }
   }
   res.json(result);
+});
+
+app.get('/api/gateway/config', (_req, res) => {
+  res.json({
+    status: 'SUCCESS',
+    config: gatewayRuntimeConfig,
+  });
+});
+
+app.post('/api/gateway/config', (req, res) => {
+  const { upstreamBaseUrl, pollingIntervalMs, esp32ControllerUrl, stationId } = req.body || {};
+  if (typeof upstreamBaseUrl === 'string') {
+    const trimmed = upstreamBaseUrl.trim();
+    if (!trimmed) {
+      gatewayRuntimeConfig.upstreamBaseUrl = '';
+      latestGatewayCache = null;
+    } else {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          gatewayRuntimeConfig.upstreamBaseUrl = trimmed;
+          latestGatewayCache = null;
+        } else {
+          return res.status(400).json({ status: 'ERROR', error: 'Invalid gateway URL' });
+        }
+      } catch {
+        return res.status(400).json({ status: 'ERROR', error: 'Invalid gateway URL' });
+      }
+    }
+  }
+  if (pollingIntervalMs !== undefined) {
+    const ms = Number(pollingIntervalMs);
+    if (Number.isFinite(ms) && ms >= 500 && ms <= 60000) {
+      gatewayRuntimeConfig.pollingIntervalMs = ms;
+    }
+  }
+  if (typeof esp32ControllerUrl === 'string') {
+    gatewayRuntimeConfig.esp32ControllerUrl = esp32ControllerUrl.trim();
+  }
+  if (typeof stationId === 'string' && stationId.trim()) {
+    gatewayRuntimeConfig.stationId = stationId.trim();
+  }
+  res.json({ status: 'SUCCESS', config: gatewayRuntimeConfig });
 });
 
 let currentOperatingMode: 'demo' | 'live' = 'demo';
@@ -516,7 +635,7 @@ app.get('/api/hardware/mode', (req, res) => {
     mode: currentOperatingMode,
     is_live: currentOperatingMode === 'live',
     is_demo: currentOperatingMode === 'demo',
-    upstream_gateway: `${APERTURE_GATEWAY_BASE}/latest`,
+    upstream_gateway: `${gatewayRuntimeConfig.upstreamBaseUrl.replace(/\/$/, '')}/latest`,
   });
 });
 
@@ -545,84 +664,108 @@ async function handleGetStationStatus(req: express.Request, res: express.Respons
   }
 
   // LIVE MODE: strictly genuine connected hardware & API checks (zero simulation data)
+  const gatewayConfigured = hasGatewayConfigured();
   let gatewayConnected = false;
+  let gatewayStatus: 'ONLINE' | 'WAITING FOR DATA' | 'OFFLINE' | 'NOT CONFIGURED' = gatewayConfigured ? 'OFFLINE' : 'NOT CONFIGURED';
   let gatewayMac: string | null = null;
   let receivedAt: string | null = null;
-  let gatewayError: string | null = null;
+  let gatewayError: string | null = gatewayConfigured ? null : 'Gateway URL is not configured.';
   let liveDevices: any[] = [];
 
-  if (latestGatewayCache && Date.now() - latestGatewayCache.timestamp < 6000) {
-    gatewayConnected = true;
-    gatewayMac = latestGatewayCache.data?.data?.data?.gmac || null;
-    receivedAt = latestGatewayCache.data?.data?.received_at || new Date(latestGatewayCache.timestamp).toISOString();
-    liveDevices = latestGatewayCache.devices || [];
-  } else {
-    try {
-      const response = await fetch(`${APERTURE_GATEWAY_BASE}/latest`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(4500),
-      });
-      if (response.ok) {
-        const payload = await response.json();
-        const objs = payload?.data?.data?.obj || [];
-        gatewayConnected = true;
-        gatewayMac = payload?.data?.data?.gmac || null;
-        receivedAt = payload?.data?.received_at || new Date().toISOString();
-        const deviceMap = new Map<string, any>();
-        for (const item of objs) {
-          if (!item?.dmac) continue;
-          const rawAx = item.x0 ?? item.acc_x ?? item.accX ?? item.accel_x;
-          const rawAy = item.y0 ?? item.acc_y ?? item.accY ?? item.accel_y;
-          const rawAz = item.z0 ?? item.acc_z ?? item.accZ ?? item.accel_z;
-          const hasAccel = rawAx !== undefined && rawAy !== undefined && rawAz !== undefined;
-          const normalizeG = (val: number) => (Math.abs(val) > 20 ? Number((val / 1000).toFixed(4)) : Number(val));
-          if (!deviceMap.has(item.dmac)) {
-            const battPct = item.vbatt !== undefined ? Math.min(100, Math.max(0, Math.round(((item.vbatt - 2600) / 450) * 100))) : undefined;
-            deviceMap.set(item.dmac, {
-              dmac: item.dmac,
-              rssi: item.rssi,
-              battery_pct: battPct,
-              temp_c: item.temp,
-              last_time: item.time,
-              is_kkm: item.dmac.startsWith('BC5729') || (item.uuid && String(item.uuid).toUpperCase().includes('6B6B6D')),
-              has_accel: hasAccel,
-              accel_x: hasAccel ? normalizeG(Number(rawAx)) : undefined,
-              accel_y: hasAccel ? normalizeG(Number(rawAy)) : undefined,
-              accel_z: hasAccel ? normalizeG(Number(rawAz)) : undefined,
-            });
-          } else if (hasAccel) {
-            const dev = deviceMap.get(item.dmac);
-            dev.has_accel = true;
-            dev.accel_x = normalizeG(Number(rawAx));
-            dev.accel_y = normalizeG(Number(rawAy));
-            dev.accel_z = normalizeG(Number(rawAz));
+  if (gatewayConfigured) {
+    if (latestGatewayCache && Date.now() - latestGatewayCache.timestamp < 6000) {
+      gatewayConnected = true;
+      gatewayMac = latestGatewayCache.data?.data?.data?.gmac || null;
+      receivedAt = latestGatewayCache.data?.data?.received_at || null;
+      liveDevices = latestGatewayCache.devices || [];
+      gatewayStatus = liveDevices.length > 0 ? 'ONLINE' : 'WAITING FOR DATA';
+    } else {
+      try {
+        const response = await fetch(`${gatewayRuntimeConfig.upstreamBaseUrl.replace(/\/$/, '')}/latest`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (response.ok) {
+          const payload = await response.json();
+          const objs = payload?.data?.data?.obj || [];
+          gatewayConnected = true;
+          gatewayMac = payload?.data?.data?.gmac || null;
+          receivedAt = payload?.data?.received_at || null;
+          const deviceMap = new Map<string, any>();
+          for (const item of objs) {
+            if (!item?.dmac) continue;
+            const rawAx = item.x0 ?? item.acc_x ?? item.accX ?? item.accel_x;
+            const rawAy = item.y0 ?? item.acc_y ?? item.accY ?? item.accel_y;
+            const rawAz = item.z0 ?? item.acc_z ?? item.accZ ?? item.accel_z;
+            const hasAccel = rawAx !== undefined && rawAy !== undefined && rawAz !== undefined;
+            const normalizeG = (val: number) => (Math.abs(val) > 20 ? Number((val / 1000).toFixed(4)) : Number(val));
+            if (!deviceMap.has(item.dmac)) {
+              const battPct = item.vbatt !== undefined ? Math.min(100, Math.max(0, Math.round(((item.vbatt - 2600) / 450) * 100))) : undefined;
+              deviceMap.set(item.dmac, {
+                dmac: item.dmac,
+                rssi: item.rssi,
+                battery_pct: battPct,
+                temp_c: item.temp,
+                last_time: item.time,
+                is_kkm: item.dmac.startsWith('BC5729') || (item.uuid && String(item.uuid).toUpperCase().includes('6B6B6D')),
+                has_accel: hasAccel,
+                accel_x: hasAccel ? normalizeG(Number(rawAx)) : undefined,
+                accel_y: hasAccel ? normalizeG(Number(rawAy)) : undefined,
+                accel_z: hasAccel ? normalizeG(Number(rawAz)) : undefined,
+              });
+            } else if (hasAccel) {
+              const dev = deviceMap.get(item.dmac);
+              dev.has_accel = true;
+              dev.accel_x = normalizeG(Number(rawAx));
+              dev.accel_y = normalizeG(Number(rawAy));
+              dev.accel_z = normalizeG(Number(rawAz));
+            }
           }
+          liveDevices = Array.from(deviceMap.values());
+          gatewayStatus = liveDevices.length > 0 ? 'ONLINE' : 'WAITING FOR DATA';
+          latestGatewayCache = { timestamp: Date.now(), data: payload, devices: liveDevices };
+        } else {
+          gatewayError = `Gateway HTTP ${response.status}`;
+          gatewayStatus = 'OFFLINE';
         }
-        liveDevices = Array.from(deviceMap.values());
-        latestGatewayCache = { timestamp: Date.now(), data: payload, devices: liveDevices };
-      } else {
-        gatewayError = `Gateway HTTP ${response.status}`;
+      } catch (err: any) {
+        gatewayError = err?.message || 'Live gateway API unreachable';
+        gatewayStatus = 'OFFLINE';
       }
-    } catch (err: any) {
-      gatewayError = err?.message || 'Live gateway API unreachable';
     }
   }
 
   const controllerConnected = isLiveControllerConnected();
+  const controllerConfigured = hasControllerConfigured();
+  const controllerStatus: 'ONLINE' | 'OFFLINE' | 'NOT CONFIGURED' = controllerConnected
+    ? 'ONLINE'
+    : controllerConfigured
+    ? 'OFFLINE'
+    : 'NOT CONFIGURED';
   const dbMetrics = await getDatabaseMetrics();
   const accelDevice = liveDevices.find((d) => d.has_accel) || null;
+
+  const liveStationState =
+    controllerConnected && liveControllerState.physicalEstopActive
+      ? 'E_STOP'
+      : !gatewayConfigured && !controllerConfigured
+      ? 'NOT CONFIGURED'
+      : !gatewayConnected && !controllerConnected
+      ? 'OFFLINE'
+      : gatewayConnected && liveDevices.length === 0 && !controllerConnected
+      ? 'WAITING FOR DATA'
+      : 'MONITORING';
 
   return res.json({
     status: 'SUCCESS',
     mode: 'live',
     station: {
       mode: 'live',
-      station_state: controllerConnected
-        ? (liveControllerState.physicalEstopActive ? 'E_STOP' : 'MONITORING')
-        : (gatewayConnected ? 'MONITORING' : 'FAULT'),
+      station_state: liveStationState,
+      gateway_configured: gatewayConfigured,
       gateway_connected: gatewayConnected,
-      gateway_status: gatewayConnected ? 'ONLINE' : 'DISCONNECTED',
+      gateway_status: gatewayStatus,
       gateway_mac: gatewayMac,
       gateway_error: gatewayError,
       received_at: receivedAt,
@@ -632,7 +775,9 @@ async function handleGetStationStatus(req: express.Request, res: express.Respons
       has_accel_stream: Boolean(accelDevice),
       beacon: accelDevice,
       controller: {
+        configured: controllerConfigured,
         connected: controllerConnected,
+        status: controllerStatus,
         controller_id: controllerConnected ? liveControllerState.controllerId : null,
         firmware_version: controllerConnected ? liveControllerState.firmwareVersion : null,
         ip_address: controllerConnected ? liveControllerState.ipAddress : null,
@@ -826,11 +971,45 @@ app.post('/api/handling/infer', async (req, res) => {
 
 // Part C: Camera Service & Automatic Visual Inspection Endpoints
 app.get('/api/camera/status', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   const result = await callPythonBridge('camera_status');
+  if (requestedMode === 'live') {
+    const cam = result?.camera;
+    const isSimulated = !cam || String(cam.source || '').toUpperCase() === 'SIMULATED' || String(cam.source_type || '').toUpperCase() === 'SIMULATED';
+    if (isSimulated) {
+      return res.json({
+        status: 'SUCCESS',
+        mode: 'live',
+        camera: {
+          source: 'NOT_CONFIGURED',
+          source_type: 'NOT_CONFIGURED',
+          camera_online: false,
+          configured: false,
+          status: 'NOT CONFIGURED',
+          reference_frame: null,
+          latest_preview_frame: null,
+          latest_inspection_result: null,
+        },
+      });
+    }
+    return res.json({
+      ...result,
+      mode: 'live',
+      camera: {
+        ...cam,
+        configured: true,
+        status: cam.camera_online ? 'ONLINE' : 'OFFLINE',
+      },
+    });
+  }
   res.json(result);
 });
 
 app.post('/api/camera/config', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live' && String(req.body?.source || '').toUpperCase() === 'SIMULATED') {
+    return res.status(400).json({ status: 'ERROR', error: 'Simulated camera source is disabled in Live Mode.' });
+  }
   const result = await callPythonBridge('camera_configure', req.body || {});
   if (result?.status === 'ERROR') {
     return res.status(400).json(result);
@@ -839,6 +1018,14 @@ app.post('/api/camera/config', async (req, res) => {
 });
 
 app.post('/api/camera/reference', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live') {
+    const statusRes = await callPythonBridge('camera_status');
+    const cam = statusRes?.camera;
+    if (!cam || String(cam.source || '').toUpperCase() === 'SIMULATED' || !cam.camera_online) {
+      return res.status(400).json({ status: 'ERROR', error: 'No live USB or IP camera configured in Live Mode.' });
+    }
+  }
   const result = await callPythonBridge('camera_capture_reference', req.body || {});
   if (result?.status === 'ERROR') {
     return res.status(400).json(result);
@@ -847,6 +1034,14 @@ app.post('/api/camera/reference', async (req, res) => {
 });
 
 app.post('/api/camera/inspect', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live') {
+    const statusRes = await callPythonBridge('camera_status');
+    const cam = statusRes?.camera;
+    if (!cam || String(cam.source || '').toUpperCase() === 'SIMULATED' || !cam.camera_online) {
+      return res.status(400).json({ status: 'ERROR', error: 'No live USB or IP camera configured in Live Mode.' });
+    }
+  }
   const result = await callPythonBridge('camera_inspect', req.body || {});
   if (result?.status === 'ERROR') {
     return res.status(400).json(result);
@@ -898,12 +1093,20 @@ app.get('/api/station/events/:eventId/report.pdf', async (req, res) => {
 
 // Part D3: Scripted Cycle & 10-Cycle Automated Demonstration Runner
 app.post('/api/station/scripted-cycle', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live') {
+    return res.status(400).json({ status: 'ERROR', error: 'Scripted simulation cycles are disabled in Live Mode.' });
+  }
   const result = await callPythonBridge('run_scripted_cycles', req.body || {});
   res.json(result);
 });
 
 // Part D4: Fault-Injection Verification Suite (12 faults)
 app.post('/api/station/fault-injection/run', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live') {
+    return res.status(400).json({ status: 'ERROR', error: 'Fault-injection simulation suite is disabled in Live Mode.' });
+  }
   const result = await callPythonBridge('run_fault_injection', req.body || {});
   res.json(result);
 });
@@ -915,9 +1118,19 @@ app.post('/api/station/fault-injection/run', async (req, res) => {
 app.get('/api/devices', async (req, res) => {
   const requestedMode = (req.query.mode as string) || currentOperatingMode;
   if (requestedMode === 'live') {
+    if (!hasGatewayConfigured()) {
+      return res.status(503).json({
+        status: 'ERROR',
+        connected: false,
+        gateway_status: 'NOT CONFIGURED',
+        mode: 'live',
+        devices: [],
+        error: 'Gateway URL is not configured.',
+      });
+    }
     try {
       if (!latestGatewayCache || Date.now() - latestGatewayCache.timestamp > 8000) {
-        const upstreamUrl = `${APERTURE_GATEWAY_BASE}/latest`;
+        const upstreamUrl = `${gatewayRuntimeConfig.upstreamBaseUrl.replace(/\/$/, '')}/latest`;
         const response = await fetch(upstreamUrl, {
           method: 'GET',
           headers: { Accept: 'application/json' },
@@ -1151,7 +1364,11 @@ app.post('/api/rfid/event', async (req, res) => {
 
 app.post('/api/telemetry', async (req, res) => {
   try {
-    const { beacon_mac, component_id, accel_x, accel_y, accel_z, total_g, jerk, tilt_deg, rssi, battery_pct } = req.body;
+    const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+    const { beacon_mac, component_id, accel_x, accel_y, accel_z, total_g, jerk, tilt_deg, rssi, battery_pct } = req.body || {};
+    if (requestedMode === 'live' && !beacon_mac) {
+      return res.status(400).json({ error: 'beacon_mac is required in Live Mode.' });
+    }
     const reading = await dbInsertTelemetry({
       beaconMac: beacon_mac || 'C3:44:88:A1:01:92',
       componentId: component_id,
@@ -1161,8 +1378,8 @@ app.post('/api/telemetry', async (req, res) => {
       totalG: parseFloat(total_g ?? 1.0),
       jerk: parseFloat(jerk ?? 0.0),
       tiltAngle: parseFloat(tilt_deg ?? 0.0),
-      rssi: rssi ? parseInt(rssi, 10) : -60,
-      batteryPct: battery_pct ? parseInt(battery_pct, 10) : 95,
+      rssi: rssi !== undefined && rssi !== null ? parseInt(rssi, 10) : (requestedMode === 'live' ? undefined : -60),
+      batteryPct: battery_pct !== undefined && battery_pct !== null ? parseInt(battery_pct, 10) : (requestedMode === 'live' ? undefined : 95),
     });
     res.status(201).json({ status: 'SUCCESS', reading });
   } catch (err: any) {
@@ -1176,6 +1393,10 @@ app.post('/api/telemetry', async (req, res) => {
 // -----------------------------------------------------------------------------
 
 app.post('/api/ai/analyze-event', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live' && !req.body?.component_id) {
+    return res.status(400).json({ status: 'ERROR', error: 'component_id is required in Live Mode.' });
+  }
   const result = await callPythonBridge('gemini_analyze_event', req.body);
   // Persist handling event & AI explanation into Cloud SQL
   try {
@@ -1184,11 +1405,11 @@ app.post('/api/ai/analyze-event', async (req, res) => {
       await dbInsertHandlingEvent({
         eventId,
         componentId: req.body.component_id || 'COMP-TB88-001',
-        beaconMac: req.body.beacon_mac || 'C3:44:88:A1:01:92',
+        beaconMac: req.body.beacon_mac || (requestedMode === 'live' ? '' : 'C3:44:88:A1:01:92'),
         riskLevel: result.analysis.risk_level || 'ELEVATED',
-        peakG: parseFloat(req.body.peak_g || 2.5),
-        peakJerk: parseFloat(req.body.peak_jerk || 10.0),
-        peakTilt: parseFloat(req.body.tilt_deg || 15.0),
+        peakG: parseFloat(req.body.peak_g ?? 0),
+        peakJerk: parseFloat(req.body.peak_jerk ?? 0),
+        peakTilt: parseFloat(req.body.tilt_deg ?? 0),
         shockExceeded: String(parseFloat(req.body.peak_g || 0) > 2.5),
         jerkExceeded: String(parseFloat(req.body.peak_jerk || 0) > 15.0),
         tiltExceeded: String(parseFloat(req.body.tilt_deg || 0) > 25.0),
@@ -1211,22 +1432,27 @@ app.post('/api/explain-event', async (req, res) => {
 });
 
 app.post('/api/inspect', async (req, res) => {
-  const { image, component_id } = req.body;
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  const { image, component_id } = req.body || {};
   if (!image) {
     return res.status(400).json({ error: 'Image is required for AI inspection.' });
+  }
+  const resolvedComponentId = component_id || req.body.componentId;
+  if (requestedMode === 'live' && !resolvedComponentId) {
+    return res.status(400).json({ error: 'component_id is required in Live Mode.' });
   }
   const result = await callPythonBridge('vision_inspect', req.body);
   // Persist inspection result into Cloud SQL
   try {
     if (result && result.status === 'SUCCESS') {
       await dbInsertAiInspection({
-        componentId: component_id || req.body.componentId || 'COMP-TB-01',
+        componentId: resolvedComponentId || 'COMP-TB-01',
         inspectionType: 'GEMINI_MULTIMODAL_OPTICAL',
         disposition: result.inspection?.disposition || 'REVIEW',
-        confidenceScore: result.inspection?.confidence || 0.94,
+        confidenceScore: result.inspection?.confidence ?? (requestedMode === 'live' ? 0 : 0.94),
         flawsDetected: result.inspection?.flaws || [],
         summary: result.inspection?.summary || 'Automated optical inspection completed.',
-        recommendations: result.inspection?.recommendations || 'Proceed with dimensional inspection.',
+        recommendations: result.inspection?.recommendations || '',
         inspectorModel: 'Gemini 3.8 Flash',
       });
     }
@@ -1246,6 +1472,10 @@ app.post('/api/compare-reference', async (req, res) => {
 // -----------------------------------------------------------------------------
 
 app.post('/api/inspections/disposition', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live' && (!req.body?.component_id || !req.body?.inspector_name)) {
+    return res.status(400).json({ status: 'ERROR', error: 'component_id and inspector_name are required in Live Mode.' });
+  }
   const result = await callPythonBridge('post_inspection', req.body);
   // Persist human quality review into Cloud SQL
   try {
@@ -1254,9 +1484,9 @@ app.post('/api/inspections/disposition', async (req, res) => {
       inspectionId,
       componentId: req.body.component_id || 'COMP-TB88-001',
       disposition: req.body.disposition || 'APPROVED',
-      inspectorId: req.body.inspector_id || 'TECH-4091',
+      inspectorId: req.body.inspector_id || (requestedMode === 'live' ? '' : 'TECH-4091'),
       inspectorName: req.body.inspector_name || 'Sarah Jenkins',
-      findings: req.body.findings || 'D2 handling inspection checklist completed.',
+      findings: req.body.findings || '',
       correctiveAction: req.body.corrective_action,
       as9100Code: 'D2-RIG-LOG',
       signature: req.body.signature || 'Inspector Sign-Off Logged',
@@ -1297,13 +1527,150 @@ app.post('/api/safety/tray', async (req, res) => {
   res.json(result);
 });
 
+const liveAlertStates = new Map<string, { acknowledged: boolean; resolved: boolean; acknowledgedBy?: string; resolvedBy?: string; notes?: string }>();
+const liveAlertSince = new Map<string, string>();
+const liveWorkOrdersStore: Array<any> = [];
+
+function getStableAlertTimestamp(id: string): string {
+  let ts = liveAlertSince.get(id);
+  if (!ts) {
+    ts = new Date().toISOString();
+    liveAlertSince.set(id, ts);
+  }
+  return ts;
+}
+
 app.get('/api/alerts', async (req, res) => {
   const requestedMode = (req.query.mode as string) || currentOperatingMode;
   if (requestedMode === 'live') {
-    return res.json({ status: 'SUCCESS', mode: 'live', alerts: [] });
+    const dynamicAlerts: Array<any> = [];
+    const gwConfigured = hasGatewayConfigured();
+    const gwConnected = Boolean(latestGatewayCache && Date.now() - latestGatewayCache.timestamp < 15000);
+    if (gwConfigured && !gwConnected) {
+      const id = 'LIVE-ALT-GW-OFFLINE';
+      const st = liveAlertStates.get(id);
+      dynamicAlerts.push({
+        id,
+        severity: 'CRITICAL',
+        type: 'BLE gateway offline',
+        componentId: 'GAO-217030-GATEWAY',
+        timestamp: getStableAlertTimestamp(id),
+        message: 'Live BLE gateway stream has not reported within timeout window.',
+        acknowledged: Boolean(st?.acknowledged),
+        resolved: Boolean(st?.resolved),
+        acknowledgedBy: st?.acknowledgedBy,
+        recommendedAction: 'Check GAO 217030 gateway HTTP endpoint and power supply.',
+      });
+    } else {
+      liveAlertSince.delete('LIVE-ALT-GW-OFFLINE');
+    }
+
+    const ctrlConfigured = hasControllerConfigured();
+    if (ctrlConfigured && !isLiveControllerConnected()) {
+      const id = 'LIVE-ALT-ESP32-OFFLINE';
+      const st = liveAlertStates.get(id);
+      dynamicAlerts.push({
+        id,
+        severity: 'WARNING',
+        type: 'ESP32 controller offline',
+        componentId: 'ESP32-WROOM-32',
+        timestamp: getStableAlertTimestamp(id),
+        message: 'Physical ESP32 station controller heartbeat not detected (>5.0s limit). Release gate remains locked.',
+        acknowledged: Boolean(st?.acknowledged),
+        resolved: Boolean(st?.resolved),
+        acknowledgedBy: st?.acknowledgedBy,
+        recommendedAction: 'Verify ESP32 controller power and heartbeat POST to /api/station/controller/heartbeat.',
+      });
+    } else {
+      liveAlertSince.delete('LIVE-ALT-ESP32-OFFLINE');
+    }
+
+    if (isLiveControllerConnected() && liveControllerState.physicalEstopActive) {
+      const id = 'LIVE-ALT-ESTOP-ACTIVE';
+      const st = liveAlertStates.get(id);
+      dynamicAlerts.push({
+        id,
+        severity: 'CRITICAL',
+        type: 'E-STOP active',
+        componentId: liveControllerState.controllerId || 'ESP32-LIVE',
+        timestamp: getStableAlertTimestamp(id),
+        message: 'Latching hardware Emergency Stop is engaged. Servos locked to safe state.',
+        acknowledged: Boolean(st?.acknowledged),
+        resolved: Boolean(st?.resolved),
+        acknowledgedBy: st?.acknowledgedBy,
+        recommendedAction: 'Clear obstruction, release E-Stop, and initiate manual reset.',
+      });
+    } else {
+      liveAlertSince.delete('LIVE-ALT-ESTOP-ACTIVE');
+    }
+
+    return res.json({ status: 'SUCCESS', mode: 'live', alerts: dynamicAlerts.filter((a) => !a.resolved) });
   }
   const result = await callPythonBridge('get_alerts');
   res.json(result);
+});
+
+app.post('/api/alerts/:id/acknowledge', (req, res) => {
+  const prev = liveAlertStates.get(req.params.id) || { acknowledged: false, resolved: false };
+  liveAlertStates.set(req.params.id, {
+    ...prev,
+    acknowledged: true,
+    acknowledgedBy: req.body?.user || 'Operator',
+  });
+  res.json({ status: 'SUCCESS', id: req.params.id, acknowledged: true });
+});
+
+app.post('/api/alerts/:id/resolve', (req, res) => {
+  const prev = liveAlertStates.get(req.params.id) || { acknowledged: true, resolved: false };
+  liveAlertStates.set(req.params.id, {
+    ...prev,
+    acknowledged: true,
+    resolved: true,
+    resolvedBy: req.body?.user || 'Quality Inspector',
+    notes: req.body?.notes || '',
+  });
+  res.json({ status: 'SUCCESS', id: req.params.id, resolved: true });
+});
+
+app.get('/api/work-orders', (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
+  if (requestedMode === 'live') {
+    return res.json({ status: 'SUCCESS', mode: 'live', work_orders: liveWorkOrdersStore });
+  }
+  res.json({ status: 'SUCCESS', mode: 'demo', work_orders: [] });
+});
+
+app.post('/api/work-orders', (req, res) => {
+  const body = req.body || {};
+  const item = {
+    id: body.id || `WO-${Date.now().toString().slice(-4)}`,
+    componentId: body.componentId || '',
+    partNumber: body.partNumber || '',
+    title: body.title || 'Inspection Task',
+    workType: body.workType || body.title || 'Inspection',
+    type: body.type || 'Inspection',
+    priority: body.priority || 'MEDIUM',
+    status: body.status || 'Open',
+    assignedTo: body.assignedTo || body.assignedEngineer || '',
+    assignedEngineer: body.assignedEngineer || body.assignedTo || '',
+    assignedArea: body.assignedArea || gatewayRuntimeConfig.stationId,
+    inspectionRequirement: body.inspectionRequirement || '',
+    createdDate: body.createdDate || new Date().toISOString().slice(0, 10),
+    dueDate: body.dueDate || '',
+    description: body.description || '',
+    notes: body.notes || body.description || '',
+  };
+  liveWorkOrdersStore.unshift(item);
+  res.status(201).json({ status: 'SUCCESS', work_order: item });
+});
+
+app.patch('/api/work-orders/:id', (req, res) => {
+  const idx = liveWorkOrdersStore.findIndex((w) => w.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ status: 'ERROR', error: 'Work order not found' });
+  }
+  liveWorkOrdersStore[idx] = { ...liveWorkOrdersStore[idx], ...(req.body || {}) };
+  res.json({ status: 'SUCCESS', work_order: liveWorkOrdersStore[idx] });
 });
 
 app.get('/api/events', async (req, res) => {
@@ -1328,15 +1695,19 @@ app.get('/api/events', async (req, res) => {
 
 app.post('/api/inspections', async (req, res) => {
   try {
-    const { component_id, disposition, inspector_id, inspector_name, findings, corrective_action, signature } = req.body;
+    const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+    const { component_id, disposition, inspector_id, inspector_name, findings, corrective_action, signature } = req.body || {};
+    if (requestedMode === 'live' && (!component_id || !inspector_name)) {
+      return res.status(400).json({ error: 'component_id and inspector_name are required in Live Mode.' });
+    }
     const inspectionId = req.body.inspection_id || `INS-${Date.now().toString(36).toUpperCase()}`;
     const review = await dbInsertInspectionReview({
       inspectionId,
       componentId: component_id || 'COMP-TB88-001',
       disposition: disposition || 'APPROVED',
-      inspectorId: inspector_id || 'INSP-TECH-401',
+      inspectorId: inspector_id || (requestedMode === 'live' ? '' : 'INSP-TECH-401'),
       inspectorName: inspector_name || 'Sarah Jenkins',
-      findings: findings || 'D2 optical review item logged.',
+      findings: findings || '',
       correctiveAction: corrective_action,
       as9100Code: 'D2-RIG-LOG',
       signature: signature || 'Inspector Sign-Off Logged',
@@ -1349,31 +1720,36 @@ app.post('/api/inspections', async (req, res) => {
 });
 
 app.get('/api/handling-events', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   try {
     const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
     const events = await dbGetHandlingEvents(limit);
-    res.json({ status: 'SUCCESS', events });
+    res.json({ status: 'SUCCESS', mode: requestedMode, events: events || [] });
   } catch (err: any) {
     console.error('Failed to get handling events:', err);
-    res.status(500).json({ error: err.message || 'Failed to get handling events' });
+    res.status(503).json({ status: 'ERROR', mode: requestedMode, events: [], error: err.message || 'Failed to get handling events' });
   }
 });
 
 app.post('/api/handling-events', async (req, res) => {
   try {
-    const { component_id, beacon_mac, risk_level, peak_g, peak_jerk, peak_tilt, action_taken, tray_servo_state, release_gate_state, ai_disposition, ai_explanation } = req.body;
+    const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+    const { component_id, beacon_mac, risk_level, peak_g, peak_jerk, peak_tilt, action_taken, tray_servo_state, release_gate_state, ai_disposition, ai_explanation } = req.body || {};
+    if (requestedMode === 'live' && !component_id) {
+      return res.status(400).json({ error: 'component_id is required in Live Mode.' });
+    }
     const eventId = req.body.event_id || `HE-${Date.now().toString(36).toUpperCase()}`;
     const event = await dbInsertHandlingEvent({
       eventId,
       componentId: component_id || 'COMP-TB88-001',
-      beaconMac: beacon_mac || 'C3:44:88:A1:01:92',
+      beaconMac: beacon_mac || (requestedMode === 'live' ? '' : 'C3:44:88:A1:01:92'),
       riskLevel: risk_level || 'NOMINAL',
-      peakG: parseFloat(peak_g ?? 1.2),
-      peakJerk: parseFloat(peak_jerk ?? 5.0),
-      peakTilt: parseFloat(peak_tilt ?? 8.0),
-      shockExceeded: String(parseFloat(peak_g ?? 1.2) > 2.5),
-      jerkExceeded: String(parseFloat(peak_jerk ?? 5.0) > 15.0),
-      tiltExceeded: String(parseFloat(peak_tilt ?? 8.0) > 25.0),
+      peakG: parseFloat(peak_g ?? 0),
+      peakJerk: parseFloat(peak_jerk ?? 0),
+      peakTilt: parseFloat(peak_tilt ?? 0),
+      shockExceeded: String(parseFloat(peak_g ?? 0) > 2.5),
+      jerkExceeded: String(parseFloat(peak_jerk ?? 0) > 15.0),
+      tiltExceeded: String(parseFloat(peak_tilt ?? 0) > 25.0),
       actionTaken: action_taken || 'ROUTINE_TRANSPORT',
       trayServoState: tray_servo_state || 'CLOSED',
       releaseGateState: release_gate_state || 'OPEN',
@@ -1388,12 +1764,14 @@ app.post('/api/handling-events', async (req, res) => {
 });
 
 app.get('/api/dashboard', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || currentOperatingMode;
   try {
     const metrics = await getDatabaseMetrics();
     const recentHandling = await dbGetHandlingEvents(5).catch(() => []);
     const recentReviews = await dbGetInspectionReviews(5).catch(() => []);
     res.json({
       status: 'SUCCESS',
+      mode: requestedMode,
       database: metrics,
       summary: {
         componentsCount: metrics.counts?.components ?? 0,
@@ -1408,9 +1786,10 @@ app.get('/api/dashboard', async (req, res) => {
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {
-    console.warn('Dashboard metrics fallback:', err?.message || err);
-    res.json({
-      status: 'SUCCESS',
+    console.warn('Dashboard metrics error:', err?.message || err);
+    res.status(503).json({
+      status: 'ERROR',
+      mode: requestedMode,
       database: { connected: false },
       summary: {
         componentsCount: 0,
@@ -1422,12 +1801,16 @@ app.get('/api/dashboard', async (req, res) => {
       },
       recentHandling: [],
       recentReviews: [],
-      timestamp: new Date().toISOString(),
+      error: err?.message || 'Database unavailable',
     });
   }
 });
 
 app.post('/api/demo/run', async (req, res) => {
+  const requestedMode = (req.query.mode as string) || req.body?.mode || currentOperatingMode;
+  if (requestedMode === 'live') {
+    return res.status(400).json({ status: 'ERROR', error: 'Demo run is disabled in Live Mode.' });
+  }
   const result = await callPythonBridge('run_demo', req.body);
   res.json(result);
 });

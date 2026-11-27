@@ -39,14 +39,18 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
 
   const getBannerDetails = () => {
     if (operatingMode === 'live' && !isLiveConnected) {
+      const notConfigured =
+        !liveConnectionDetails.gatewayConfigured && !liveConnectionDetails.controllerConfigured;
       return {
-        title: 'NO LIVE DATA SOURCE CONNECTED',
+        title: notConfigured ? 'NOT CONFIGURED' : 'OFFLINE',
         subtitle:
           liveConnectionDetails.error ||
-          'Live Mode is active, but no hardware gateway or ESP32 controller is currently connected.',
-        badge: 'LIVE OFFLINE',
-        bg: 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-400',
-        dotBg: 'bg-rose-500',
+          (notConfigured ? 'Gateway and controller are not configured.' : 'No live data available.'),
+        badge: notConfigured ? 'NOT CONFIGURED' : 'OFFLINE',
+        bg: notConfigured
+          ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-300'
+          : 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-400',
+        dotBg: notConfigured ? 'bg-amber-500' : 'bg-rose-500',
         icon: WifiOff,
       };
     }
@@ -54,8 +58,8 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
     if (emergencyStopped) {
       return {
         title: 'EMERGENCY STOP ENGAGED',
-        subtitle: 'Emergency stop interlock is active. Release gate locked closed and diverter tray held in safe state.',
-        badge: 'HARDWARE INTERLOCK ACTIVE',
+        subtitle: 'Release gate locked; diverter tray in safe state.',
+        badge: 'INTERLOCK ACTIVE',
         bg: 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-400',
         dotBg: 'bg-red-500 animate-ping',
         icon: OctagonAlert,
@@ -65,10 +69,8 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
     if (quarantineLatched || stationState === 'INSPECTION_REQUIRED' || stationState === 'REVIEW_REQUIRED') {
       return {
         title: stationState === 'REVIEW_REQUIRED' ? 'REVIEW REQUIRED — LATCHED' : 'INSPECTION REQUIRED — LATCHED',
-        subtitle:
-          quarantineReason ||
-          'Unusual handling detected — inspection required. Release gate blocked until inspector clears latch.',
-        badge: stationState === 'REVIEW_REQUIRED' ? 'MANUAL REVIEW REQUIRED' : 'INSPECTION REQUIRED',
+        subtitle: quarantineReason || 'Release gate blocked pending inspector clearance.',
+        badge: stationState === 'REVIEW_REQUIRED' ? 'REVIEW REQUIRED' : 'QUARANTINED',
         bg: 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-400',
         dotBg: 'bg-rose-500 animate-pulse',
         icon: ShieldAlert,
@@ -76,11 +78,22 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
     }
 
     if (operatingMode === 'live') {
+      if (liveConnectionDetails.gatewayConnected && liveBeacons.length === 0 && !esp32Controller.connected) {
+        return {
+          title: 'WAITING FOR DATA',
+          subtitle: `Gateway connected (${liveConnectionDetails.gatewayMac || '--'}) • 0 live beacons • ESP32 ${liveConnectionDetails.controllerStatus}`,
+          badge: 'WAITING FOR DATA',
+          bg: 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-300',
+          dotBg: 'bg-amber-500',
+          icon: Radio,
+        };
+      }
+
       if (liveConnectionDetails.gatewayConnected && !esp32Controller.connected) {
         return {
-          title: 'LIVE BLE GATEWAY CONNECTED — CONTROLLER OFFLINE',
-          subtitle: `Receiving live BLE packets from Gateway ${liveConnectionDetails.gatewayMac || 'Connected'} (${liveConnectionDetails.deviceCount} devices). Physical ESP32 actuator controller is not connected.`,
-          badge: liveConnectionDetails.hasAccelStream ? 'LIVE GATEWAY STREAMING' : 'GATEWAY ONLINE (NO ACCEL)',
+          title: `GATEWAY ONLINE — ESP32 ${liveConnectionDetails.controllerStatus}`,
+          subtitle: `Gateway ${liveConnectionDetails.gatewayMac || '--'} (${liveConnectionDetails.deviceCount} devices) • ESP32 ${liveConnectionDetails.controllerStatus}.`,
+          badge: 'ONLINE',
           bg: 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-300',
           dotBg: 'bg-emerald-500 animate-pulse',
           icon: Radio,
@@ -88,9 +101,9 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
       }
 
       return {
-        title: 'LIVE HARDWARE STATION ACTIVE',
-        subtitle: `Connected to live gateway ${liveConnectionDetails.gatewayMac || ''} and ESP32 controller ${esp32Controller.controllerId}.`,
-        badge: 'LIVE HARDWARE VERIFIED',
+        title: 'LIVE STATION ACTIVE',
+        subtitle: `Gateway ${liveConnectionDetails.gatewayMac || '--'} • ${esp32Controller.controllerId}`,
+        badge: 'ONLINE',
         bg: 'bg-emerald-500/10 border-emerald-500/40 text-emerald-700 dark:text-emerald-400',
         dotBg: 'bg-emerald-500 animate-pulse',
         icon: CheckCircle2,
@@ -100,9 +113,9 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
     // Demo Mode states
     if (isStale) {
       return {
-        title: 'DEMO TELEMETRY STREAM STALE',
-        subtitle: `Simulated packet timeout (${packetAgeSec.toFixed(1)}s > 5.0s threshold). Safe lock engaged.`,
-        badge: 'DEMO SAFE LOCK',
+        title: 'TELEMETRY STALE',
+        subtitle: `Packet timeout (${packetAgeSec.toFixed(1)}s > 5.0s). Safe lock active.`,
+        badge: 'SAFE LOCK',
         bg: 'bg-amber-500/10 border-amber-500/40 text-amber-700 dark:text-amber-400',
         dotBg: 'bg-amber-500',
         icon: AlertTriangle,
@@ -111,9 +124,9 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
 
     if (stationState === 'MONITORING') {
       return {
-        title: 'DEMO STATION MONITORING ACTIVE',
-        subtitle: `Simulating ${activeComponent?.name || 'Sample Component'} handling telemetry at ~${sampleRateHz.toFixed(1)} Hz.`,
-        badge: 'DEMO SIMULATION',
+        title: 'MONITORING ACTIVE',
+        subtitle: `${activeComponent?.name || 'Component'} @ ~${sampleRateHz.toFixed(1)} Hz`,
+        badge: 'DEMO',
         bg: 'bg-cyan-500/10 border-cyan-500/40 text-cyan-700 dark:text-cyan-400',
         dotBg: 'bg-cyan-500',
         icon: Activity,
@@ -121,8 +134,8 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
     }
 
     return {
-      title: 'DEMO STATION READY',
-      subtitle: 'Simulated ESP32 controller and limit switches active for testing and demonstration.',
+      title: 'STATION READY',
+      subtitle: 'Simulated controller and limit switches active.',
       badge: 'DEMO STANDBY',
       bg: 'bg-sky-500/10 border-sky-500/40 text-sky-700 dark:text-sky-400',
       dotBg: 'bg-sky-500',
@@ -137,7 +150,7 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
     operatingMode === 'demo'
       ? activeMapping?.beaconMac || '--'
       : liveBeacons.length > 0
-      ? `${liveBeacons.length} Live Beacons`
+      ? `${liveBeacons.length} Live`
       : '--';
 
   const packetAgeLabel =
@@ -147,10 +160,8 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
 
   const controllerLabel =
     operatingMode === 'demo'
-      ? 'Simulated (5.0s HB / 2.5s WDT)'
-      : esp32Controller.connected
-      ? 'Connected'
-      : 'Disconnected';
+      ? 'Sim (2.5s WDT)'
+      : liveConnectionDetails.controllerStatus;
 
   return (
     <div className={`p-4 sm:p-5 rounded-xl border backdrop-blur-sm transition-all ${current.bg} shadow-sm`}>
@@ -205,8 +216,10 @@ export const StationStatusBanner: React.FC<StationStatusBannerProps> = () => {
             <span className="text-slate-500 dark:text-slate-400">ESP32 Watchdog:</span>
             <span
               className={`font-semibold ${
-                controllerLabel === 'Disconnected'
+                controllerLabel === 'OFFLINE'
                   ? 'text-rose-600 dark:text-rose-400'
+                  : controllerLabel === 'NOT CONFIGURED'
+                  ? 'text-amber-600 dark:text-amber-400'
                   : 'text-emerald-600 dark:text-emerald-400'
               }`}
             >

@@ -27,7 +27,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Single-Crystal Nickel Superalloy (CMSX-4)',
     specifications: 'GE90 / CFM-LEAP Thermal Barrier Coated (EB-PVD)',
     weightKg: 0.84,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C3:44:88:A1:01:92',
     imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg',
     handlingSensitivity: 'Rig Profile (Max 2.5g shock, 12g/s jerk, 45° tilt)',
@@ -53,7 +52,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Titanium Ti-6Al-4V Grade 5',
     specifications: 'AMS 4928 Aerospace Certified',
     weightKg: 0.62,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:02',
     imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg',
     handlingSensitivity: 'Standard (Max 3.0G shock)',
@@ -77,7 +75,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Inconel 718 High-Temp Alloy',
     specifications: 'AMS 5663 Hot Section Criteria',
     weightKg: 1.45,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:03',
     imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg',
     handlingSensitivity: 'Critical (Max 1.8G shock)',
@@ -102,7 +99,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Titanium Ti-6Al-4V & 15-5PH Stainless Steel',
     specifications: 'MIL-V-8813 Class 1 Hydraulic Standard',
     weightKg: 3.10,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:04',
     imageUri: '/src/assets/images/titanium_actuator_valve_1790159433295.jpg',
     handlingSensitivity: 'Ultra-High Precision (Zero impact tolerance)',
@@ -126,7 +122,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Anodized 7075-T6 Aerospace Aluminum',
     specifications: 'SAE AS4059 Class 4 Cleanliness',
     weightKg: 2.85,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:05',
     imageUri: '/src/assets/images/titanium_actuator_valve_1790159433295.jpg',
     handlingSensitivity: 'High Precision (Max 2.0G shock)',
@@ -150,7 +145,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Toray T800 Intermediate Modulus Carbon/Epoxy',
     specifications: 'BMS 8-276 Autoclave Cured Composite',
     weightKg: 14.2,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:06',
     imageUri: '/src/assets/images/composite_wing_spar_1790159448769.jpg',
     handlingSensitivity: 'No Shock/Impact (Acoustic emission monitored)',
@@ -175,7 +169,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Carbon Fiber Reinforced Polymer (CFRP)',
     specifications: 'AS4/3501-6 High Strength Structural Specification',
     weightKg: 8.7,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:07',
     imageUri: '/src/assets/images/composite_wing_spar_1790159448769.jpg',
     handlingSensitivity: 'Delamination Risk (Max 1.5G shock)',
@@ -199,7 +192,6 @@ export const SEED_COMPONENTS: AerospaceComponent[] = [
     material: 'Titanium Ti-6Al-4V Grade 5',
     specifications: 'High-Temperature Environmental Control Spec',
     weightKg: 2.15,
-    rfidTagEpc: undefined,
     bleBeaconMac: 'C4:72:4D:8B:11:08',
     imageUri: '/src/assets/images/titanium_actuator_valve_1790159433295.jpg',
     handlingSensitivity: 'Standard (Max 2.5G shock)',
@@ -397,6 +389,95 @@ export const SEED_AUDIT_LOGS: AuditLogEntry[] = [
   },
 ];
 
+export const SEED_INSPECTIONS: InspectionRecord[] = [
+  {
+    id: 'INSP-D2-9041',
+    componentId: 'COMP-TB-01',
+    partNumber: 'TB-9021-HP',
+    serialNumber: 'SN-HP992-041',
+    type: 'Visual Inspection',
+    date: '2026-09-29 04:12',
+    aiResult: 'Review Required',
+    humanResult: 'Pending Review',
+    inspector: 'Sarah Jenkins',
+    status: 'Pending Review',
+    imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg',
+    workOrderId: 'WO-2026-101',
+    findings: [
+      {
+        id: 'FIND-D2-001',
+        type: 'Surface scratch',
+        confidence: 0.94,
+        bbox: { x: 38, y: 28, w: 22, h: 18 },
+        sizeMm: 0.85,
+        severity: 'MAJOR',
+        description: 'Minor leading-edge thermal barrier oxidation mark detected during optical booth capture.',
+        inspectorDecision: 'Pending',
+      },
+    ],
+    notes: 'Camera visual evidence captured; awaiting quality inspector human review before release gate unlock.',
+  },
+  {
+    id: 'INSP-D2-9022',
+    componentId: 'COMP-SP-01',
+    partNumber: 'WS-8840-CP',
+    serialNumber: 'SN-WS001-902',
+    type: 'Final Inspection',
+    date: '2026-09-28 17:00',
+    aiResult: 'Normal',
+    humanResult: 'Approved',
+    inspector: 'Elena Rostova',
+    status: 'Completed',
+    imageUri: '/src/assets/images/composite_wing_spar_1790159448769.jpg',
+    workOrderId: 'WO-2026-104',
+    findings: [],
+    notes: 'Nominal 400 Hz handling window verified; 3-frame optical evidence clear. Approved for demonstration release.',
+  },
+  {
+    id: 'INSP-D2-8991',
+    componentId: 'COMP-TB-03',
+    partNumber: 'TB-9025-NG',
+    serialNumber: 'SN-NG808-112',
+    type: 'Special Inspection',
+    date: '2026-09-28 15:00',
+    aiResult: 'Anomaly Detected',
+    humanResult: 'Quarantined',
+    inspector: 'David Miller',
+    status: 'Quarantined',
+    imageUri: '/src/assets/images/turbine_blade_inspection_1790159417342.jpg',
+    workOrderId: 'WO-2026-102',
+    findings: [
+      {
+        id: 'FIND-D2-003',
+        type: 'Impact Handling Breach',
+        confidence: 0.97,
+        bbox: { x: 32, y: 36, w: 26, h: 22 },
+        sizeMm: 1.4,
+        severity: 'CRITICAL',
+        description: '400 Hz handling window registered 2.74g peak acceleration. Inspection required before release.',
+        inspectorDecision: 'Confirmed',
+      },
+    ],
+    notes: 'Station latched INSPECTION_REQUIRED; diverter tray opened and release gate held closed.',
+  },
+  {
+    id: 'INSP-D2-8975',
+    componentId: 'COMP-VA-02',
+    partNumber: 'AV-5508-EM',
+    serialNumber: 'SN-AV209-771',
+    type: 'Maintenance Inspection',
+    date: '2026-09-27 11:20',
+    aiResult: 'Review Required',
+    humanResult: 'Rework Required',
+    inspector: 'Alex Chen',
+    status: 'Pending Review',
+    imageUri: '/src/assets/images/titanium_actuator_valve_1790159433295.jpg',
+    workOrderId: 'WO-2026-103',
+    findings: [],
+    notes: 'Secondary port thread tooling mark flagged for rework and repeat inspection.',
+  },
+];
+
 export function loadStoredData<T>(key: string, seed: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -418,6 +499,7 @@ export function saveStoredData<T>(key: string, data: T): void {
 
 export function resetAllDemoData(): void {
   localStorage.setItem(STORAGE_KEYS.COMPONENTS, JSON.stringify(SEED_COMPONENTS));
+  localStorage.setItem(STORAGE_KEYS.INSPECTIONS, JSON.stringify(SEED_INSPECTIONS));
   localStorage.setItem(STORAGE_KEYS.WORK_ORDERS, JSON.stringify(SEED_WORK_ORDERS));
   localStorage.setItem(STORAGE_KEYS.QUARANTINE, JSON.stringify(SEED_QUARANTINE_RECORDS));
   localStorage.setItem(STORAGE_KEYS.ALERTS, JSON.stringify(SEED_ALERTS));

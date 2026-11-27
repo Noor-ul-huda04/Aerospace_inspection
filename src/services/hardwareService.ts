@@ -18,9 +18,9 @@ export interface SerialRfidReading {
 }
 
 export class HardwareService {
-  public isSimulatorActive = true;
+  public isSimulatorActive = false;
   public isBleConnected = false;
-  public bleDeviceName = 'IoT Tag Sim (AS9100)';
+  public bleDeviceName = '';
   public isSerialConnected = false;
   public serialPortName = '';
 
@@ -31,9 +31,7 @@ export class HardwareService {
   public onTelemetry?: (telemetry: BleTelemetry) => void;
   public onRfidScan?: (reading: SerialRfidReading) => void;
 
-  constructor() {
-    this.startSimulator();
-  }
+  constructor() {}
 
   public startSimulator() {
     this.isSimulatorActive = true;

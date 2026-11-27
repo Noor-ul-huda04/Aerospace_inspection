@@ -7,10 +7,8 @@ import { HeaderBar } from './components/HeaderBar';
 import { StationView } from './components/station/StationView';
 import { ComponentsView } from './components/ComponentsView';
 import { EventsQuarantineView } from './components/EventsQuarantineView';
-import { WorkOrdersView } from './components/WorkOrdersView';
+import { AlertsView } from './components/AlertsView';
 import { AiInspectionWorkspace } from './components/AiInspectionWorkspace';
-import { AuditReportsView } from './components/AuditReportsView';
-import { CameraView } from './components/CameraView';
 import { FaultInjectionView } from './components/FaultInjectionView';
 import { SettingsView } from './components/SettingsView';
 
@@ -23,18 +21,16 @@ export const AppContent: React.FC = () => {
         return <StationView />;
       case 'components':
         return <ComponentsView />;
-      case 'events':
-        return <EventsQuarantineView />;
-      case 'work_orders':
-        return <WorkOrdersView />;
       case 'ai_inspection':
         return <AiInspectionWorkspace />;
-      case 'audit_reports':
-        return <AuditReportsView />;
-      case 'test':
-        return <FaultInjectionView />;
+      case 'events':
+        return <EventsQuarantineView />;
+      case 'alerts':
+        return <AlertsView />;
       case 'settings':
         return <SettingsView />;
+      case 'test':
+        return <FaultInjectionView />;
       default:
         return <StationView />;
     }
@@ -54,12 +50,10 @@ export const AppContent: React.FC = () => {
             {renderActiveView()}
           </main>
 
-          <footer className="px-4 lg:px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-[11px] text-slate-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">
-              Demonstration design, not a certified aerospace inspection or safety system.
-            </span>
-            <span className="font-mono text-[10px] text-slate-500">
-              D2 Handling Inspection &bull; Acceleration unit: g &bull; Controller heartbeat limit: 5.0s
+          <footer className="px-4 lg:px-6 py-2 border-t border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <span>D2 Aerospace Component Handling Inspection</span>
+            <span className="font-mono text-[10px]">
+              Unit: g &bull; Controller Heartbeat Limit: 5.0s
             </span>
           </footer>
         </div>

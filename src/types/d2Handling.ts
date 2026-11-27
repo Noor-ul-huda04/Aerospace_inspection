@@ -38,7 +38,10 @@ export type StationOperationalState =
   | 'INSPECTION_REQUIRED'
   | 'QUARANTINED'
   | 'FAULT'
-  | 'E_STOP';
+  | 'E_STOP'
+  | 'OFFLINE'
+  | 'NOT CONFIGURED'
+  | 'WAITING FOR DATA';
 
 /** Acceleration values are documented strictly in units of standard gravity ('g'). */
 export interface AccelSample {
@@ -385,7 +388,9 @@ export interface CameraInspectionResult {
 
 export interface CameraStatusPayload {
   source: CameraSourceType | string;
-  source_type: 'LIVE' | 'SIMULATED' | string;
+  source_type: 'LIVE' | 'SIMULATED' | 'NOT_CONFIGURED' | string;
+  configured?: boolean;
+  status?: string;
   usb_device_index: number;
   stream_url: string;
   camera_online: boolean;

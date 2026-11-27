@@ -1,20 +1,22 @@
 // Physical AI Station Types for Aerospace Component Handling & Inspection
 
-export type NavigationTab = 
-  | 'station'        // Station dashboard
-  | 'components'     // Components management
-  | 'events'         // Events & Quarantine
-  | 'work_orders'    // Work Orders
-  | 'ai_inspection'  // AI Inspection Workspace
-  | 'audit_reports'  // Audit & Reports
-  | 'test'           // Fault Injection & Scripted Cycles
-  | 'settings';      // Settings & Thresholds
+export type NavigationTab =
+  | 'station'       // 1. Dashboard
+  | 'components'    // 2. Components & BLE Tracking
+  | 'ai_inspection' // 3. AI Inspection
+  | 'events'        // 4. Handling & Inspection History
+  | 'alerts'        // 5. System Alerts
+  | 'settings'      // 6. Settings
+  | 'test';         // Engineering Verification Suite (via Settings)
 
 export type UserRole = 'Operator' | 'Quality Inspector' | 'Administrator';
 
-export type StationOperationalState = 
+export type StationOperationalState =
   | 'READY'
   | 'MONITORING'
+  | 'ELIGIBLE_FOR_RELEASE'
+  | 'REVIEW_REQUIRED'
+  | 'INSPECTION_REQUIRED'
   | 'QUARANTINED'
   | 'FAULT'
   | 'E_STOP';

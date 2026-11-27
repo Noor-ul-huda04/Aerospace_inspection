@@ -198,7 +198,7 @@ export interface QuarantineRecord {
 export interface SystemAlert {
   id: string;
   severity: 'CRITICAL' | 'WARNING' | 'INFORMATION' | 'Critical' | 'Warning' | 'Info';
-  category?: 'Security / Movement' | 'AI Defect Detection' | 'Workflow Anomaly' | 'Sensor / RFID' | 'Compliance';
+  category?: 'Security / Movement' | 'AI Defect Detection' | 'Workflow Anomaly' | 'BLE Telemetry / Hardware' | 'Sensor / RFID' | 'Compliance';
   title?: string;
   type?: string;
   message: string;

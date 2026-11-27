@@ -12,7 +12,7 @@ import {
   hardwareControllers,
   actuatorCommands,
 } from './schema.ts';
-import { desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 
 // User Helpers
 export async function getOrCreateUser(uid: string, email: string, role = 'QUALITY_ENGINEER') {
@@ -32,108 +32,33 @@ export async function getOrCreateUser(uid: string, email: string, role = 'QUALIT
   }
 }
 
-// Seed initial components and hardware if not present
+// Auto-seeding disabled: PostgreSQL stores only real user/hardware data (Demo Mode uses local state).
 export async function seedInitialDataIfEmpty() {
+  return;
+}
+
+// Clean up any previously auto-seeded demo rows so Live Mode never surfaces mock records.
+export async function cleanupSeededDemoRows() {
   try {
-    const existing = await db.select().from(components).limit(1);
-    if (existing.length === 0) {
-      // Seed default Aerospace Components
-      await db.insert(components).values([
-        {
-          id: 'COMP-TB88-001',
-          name: 'High-Pressure Turbine Blade',
-          partNumber: 'P/N-TB-9921-A',
-          serialNumber: 'SN-2026-8801',
-          material: 'Nickel-base Superalloy (Inconel 718)',
-          shockLimitG: 2.5,
-          jerkLimitGs: 15.0,
-          tiltLimitDeg: 30.0,
-          status: 'IN_SERVICE',
-          assignedBeaconMac: 'C3:44:88:A1:01:92',
-          rfidTag: 'RFID-AERO-9901-TB',
-        },
-        {
-          id: 'COMP-WS92-002',
-          name: 'Composite Wing Spar Section',
-          partNumber: 'P/N-WS-4410-C',
-          serialNumber: 'SN-2026-9204',
-          material: 'Carbon-Fiber Reinforced Polymer (CFRP)',
-          shockLimitG: 1.8,
-          jerkLimitGs: 12.0,
-          tiltLimitDeg: 25.0,
-          status: 'IN_SERVICE',
-          assignedBeaconMac: 'D4:55:92:B2:02:45',
-          rfidTag: 'RFID-AERO-9902-WS',
-        },
-      ]);
-
-      // Seed Gateways
-      await db.insert(gateways).values([
-        {
-          gatewayId: 'GAO-217030-BAY4',
-          name: 'Receiving Bay 4 Gateway',
-          model: 'GAO 217030 BLE Gateway',
-          macAddress: 'AC:23:3F:21:70:30',
-          ipAddress: '192.168.1.145',
-          protocol: 'HTTP_WEBHOOK',
-          status: 'ONLINE',
-          packetsReceived: 1420,
-        },
-      ]);
-
-      // Seed Beacons
-      await db.insert(beacons).values([
-        {
-          beaconMac: 'C3:44:88:A1:01:92',
-          beaconName: 'Beacon 1 (HP Turbine Blade)',
-          model: 'KKM S5 Waterproof Sensor Beacon',
-          componentId: 'COMP-TB88-001',
-          batteryPct: 96,
-          rssi: -62,
-          status: 'ACTIVE',
-          firmwareVersion: 'v2.4.1-KSensor',
-        },
-        {
-          beaconMac: 'D4:55:92:B2:02:45',
-          beaconName: 'Beacon 2 (Wing Spar Section)',
-          model: 'KKM S5 Waterproof Sensor Beacon',
-          componentId: 'COMP-WS92-002',
-          batteryPct: 91,
-          rssi: -68,
-          status: 'ACTIVE',
-          firmwareVersion: 'v2.4.1-KSensor',
-        },
-      ]);
-
-      // Seed Initial Hardware Controller
-      await db.insert(hardwareControllers).values([
-        {
-          controllerId: 'CTRL-RIG-BAY4',
-          name: 'Primary Inspection Rig Controller',
-          controllerType: 'GPIO_CONTROLLER',
-          portAddress: '/dev/ttyACM0',
-          status: 'ONLINE',
-          emergencyStop: false,
-          trayServoCommanded: 'CLOSED',
-          gateServoCommanded: 'OPEN_ALLOWED',
-          traySwitchFeedback: 'CLOSED_VERIFIED',
-          gateSwitchFeedback: 'GATE_OPEN_VERIFIED',
-        },
-      ]);
-
-      // Seed Initial Audit Log
-      await db.insert(auditLogs).values([
-        {
-          action: 'POSTGRES_SCHEMA_INITIALIZED',
-          performedBy: 'Cloud SQL AS9100 Provisioner',
-          entityType: 'DATABASE',
-          entityId: 'cloud_sql_development_database',
-          details: 'Initialized Cloud SQL Developer Edition in asia-southeast1 with AS9100 Rev D tables.',
-        },
-      ]);
-    }
+    await db
+      .delete(components)
+      .where(and(eq(components.id, 'COMP-TB88-001'), eq(components.serialNumber, 'SN-2026-8801')));
+    await db
+      .delete(components)
+      .where(and(eq(components.id, 'COMP-WS92-002'), eq(components.serialNumber, 'SN-2026-9204')));
+    await db.delete(gateways).where(eq(gateways.gatewayId, 'GAO-217030-BAY4'));
+    await db
+      .delete(beacons)
+      .where(and(eq(beacons.beaconMac, 'C3:44:88:A1:01:92'), eq(beacons.beaconName, 'Beacon 1 (HP Turbine Blade)')));
+    await db
+      .delete(beacons)
+      .where(and(eq(beacons.beaconMac, 'D4:55:92:B2:02:45'), eq(beacons.beaconName, 'Beacon 2 (Wing Spar Section)')));
+    await db.delete(hardwareControllers).where(eq(hardwareControllers.controllerId, 'CTRL-RIG-BAY4'));
+    await db
+      .delete(auditLogs)
+      .where(and(eq(auditLogs.action, 'POSTGRES_SCHEMA_INITIALIZED'), eq(auditLogs.performedBy, 'Cloud SQL AS9100 Provisioner')));
   } catch (err) {
-    console.error('Failed to seed initial data:', err);
+    console.warn('Seeded demo row cleanup skipped:', err);
   }
 }
 
@@ -273,14 +198,12 @@ export async function insertTelemetry(reading: {
 }) {
   return await withDbRetry(async () => {
     const res = await db.insert(telemetryReadings).values(reading).returning();
-    // Update beacon last seen
+    const beaconUpdate: Record<string, any> = { lastSeen: new Date() };
+    if (reading.batteryPct !== undefined) beaconUpdate.batteryPct = reading.batteryPct;
+    if (reading.rssi !== undefined) beaconUpdate.rssi = reading.rssi;
     await db
       .update(beacons)
-      .set({
-        batteryPct: reading.batteryPct ?? 95,
-        rssi: reading.rssi ?? -65,
-        lastSeen: new Date(),
-      })
+      .set(beaconUpdate)
       .where(eq(beacons.beaconMac, reading.beaconMac));
     return res[0];
   });
