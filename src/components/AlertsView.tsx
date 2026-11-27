@@ -163,7 +163,11 @@ export const AlertsView: React.FC = () => {
     if (operatingMode === 'live' && cameraStatus && (cameraStatus.configured === false || cameraStatus.source === 'NOT_CONFIGURED')) {
       out.push({
         id: 'RUNTIME-CAM-UNCONFIGURED',
+<<<<<<< HEAD
         severity: 'INFORMATION',
+=======
+        severity: 'Info',
+>>>>>>> 26e3122468d5f768239b216c5e327a589063da57
         category: 'AI Defect Detection',
         title: 'Inspection Camera NOT CONFIGURED',
         type: 'NOT CONFIGURED',

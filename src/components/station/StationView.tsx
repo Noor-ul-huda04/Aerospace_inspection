@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useAerospace, HandlingMonitorEvent } from '../../context/AerospaceContext';
 import { useTelemetryData } from '../../hooks/useTelemetryData';
 import { StationStatusBanner } from './StationStatusBanner';
@@ -23,7 +23,6 @@ import {
   BarChart3,
   Eye,
   ArrowRight,
-  Server,
 } from 'lucide-react';
 
 export const StationView: React.FC = () => {
@@ -54,8 +53,6 @@ export const StationView: React.FC = () => {
     activeReplayMeta,
     runReplayWindow,
     automationMode,
-    cameraStatus,
-    latestCameraInspection,
     gatewayConfig,
   } = useAerospace();
 
@@ -74,17 +71,6 @@ export const StationView: React.FC = () => {
   const [selectedEvent, setSelectedEvent] = useState<HandlingMonitorEvent | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [replayingId, setReplayingId] = useState<string | null>(null);
-  const [dbOnline, setDbOnline] = useState<boolean>(false);
-
-  useEffect(() => {
-    fetch('/api/db/status')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        const info = d?.db || d;
-        setDbOnline(Boolean(info?.is_connected ?? info?.connected));
-      })
-      .catch(() => setDbOnline(false));
-  }, [operatingMode]);
 
   const handleRetry = async () => {
     setRetrying(true);
@@ -122,175 +108,6 @@ export const StationView: React.FC = () => {
   }, [handlingMonitorEvents]);
 
   const totalEventsCount = Math.max(1, handlingMonitorEvents.length);
-
-  const systemHealthCards = [
-    {
-      name: 'GAO 217030 BLE Gateway',
-      status: operatingMode === 'demo' ? 'SIMULATED' : liveConnectionDetails.gatewayStatus,
-      detail:
-        operatingMode === 'demo'
-          ? 'Demo HTTP simulation'
-          : liveConnectionDetails.gatewayStatus === 'NOT CONFIGURED'
-          ? 'Gateway URL not set'
-          : liveConnectionDetails.gatewayStatus === 'WAITING FOR DATA'
-          ? 'Connected (0 devices)'
-          : liveConnectionDetails.gatewayConnected
-          ? `MAC ${liveConnectionDetails.gatewayMac || '--'}`
-          : liveConnectionDetails.error || 'No telemetry stream',
-      tone:
-        operatingMode === 'demo'
-          ? 'info'
-          : liveConnectionDetails.gatewayStatus === 'ONLINE'
-          ? 'ok'
-          : liveConnectionDetails.gatewayStatus === 'WAITING FOR DATA' || liveConnectionDetails.gatewayStatus === 'NOT CONFIGURED'
-          ? 'warn'
-          : 'danger',
-    },
-    {
-      name: 'BLE Beacon Connection',
-      status:
-        operatingMode === 'demo'
-          ? 'ONLINE'
-          : !liveConnectionDetails.gatewayConfigured
-          ? 'NOT CONFIGURED'
-          : !liveConnectionDetails.gatewayConnected
-          ? 'OFFLINE'
-          : liveBeacons.length > 0
-          ? 'ONLINE'
-          : 'WAITING FOR DATA',
-      detail:
-        operatingMode === 'demo'
-          ? `${beaconMappings.length} KKM S5 (~2.5 Hz)`
-          : !liveConnectionDetails.gatewayConfigured
-          ? 'Gateway not configured'
-          : !liveConnectionDetails.gatewayConnected
-          ? 'Gateway offline'
-          : liveBeacons.length > 0
-          ? `${liveBeacons.length} beacons (${liveConnectionDetails.kkmSensorCount} KKM)`
-          : 'Awaiting beacon packets',
-      tone:
-        operatingMode === 'demo'
-          ? 'ok'
-          : !liveConnectionDetails.gatewayConfigured || (liveConnectionDetails.gatewayConnected && liveBeacons.length === 0)
-          ? 'warn'
-          : liveBeacons.length > 0
-          ? 'ok'
-          : 'danger',
-    },
-    {
-      name: 'ESP32 Controller',
-      status: operatingMode === 'demo' ? 'SIMULATED' : liveConnectionDetails.controllerStatus,
-      detail:
-        operatingMode === 'demo'
-          ? 'Watchdog 2.5s active'
-          : esp32Controller.connected
-          ? esp32Controller.controllerId
-          : liveConnectionDetails.controllerStatus === 'NOT CONFIGURED'
-          ? 'Controller URL not set'
-          : 'No heartbeat',
-      tone:
-        operatingMode === 'demo'
-          ? 'info'
-          : esp32Controller.connected
-          ? 'ok'
-          : liveConnectionDetails.controllerStatus === 'NOT CONFIGURED'
-          ? 'warn'
-          : 'danger',
-    },
-    {
-      name: 'USB Inspection Camera',
-      status:
-        operatingMode === 'live'
-          ? !cameraStatus || cameraStatus.source === 'NOT_CONFIGURED' || cameraStatus.source_type === 'NOT_CONFIGURED'
-            ? 'NOT CONFIGURED'
-            : cameraStatus.camera_online
-            ? 'ONLINE'
-            : 'OFFLINE'
-          : cameraStatus
-          ? cameraStatus.camera_online !== false
-            ? cameraStatus.source_type === 'LIVE'
-              ? 'ONLINE'
-              : 'SIMULATED'
-            : 'OFFLINE'
-          : 'NOT CONFIGURED',
-      detail:
-        operatingMode === 'live'
-          ? !cameraStatus || cameraStatus.source === 'NOT_CONFIGURED' || cameraStatus.source_type === 'NOT_CONFIGURED'
-            ? 'No live camera configured'
-            : `Source: ${cameraStatus.source}`
-          : cameraStatus?.source
-          ? `Source: ${cameraStatus.source}`
-          : 'Awaiting status check',
-      tone:
-        operatingMode === 'live'
-          ? !cameraStatus || cameraStatus.source === 'NOT_CONFIGURED' || cameraStatus.source_type === 'NOT_CONFIGURED'
-            ? 'warn'
-            : cameraStatus.camera_online
-            ? 'ok'
-            : 'danger'
-          : !cameraStatus
-          ? 'warn'
-          : cameraStatus.camera_online === false
-          ? 'danger'
-          : cameraStatus.source_type === 'LIVE'
-          ? 'ok'
-          : 'info',
-    },
-    {
-      name: 'PostgreSQL Database',
-      status: dbOnline || liveConnectionDetails.databaseConnected ? 'ONLINE' : 'OFFLINE',
-      detail: dbOnline || liveConnectionDetails.databaseConnected ? 'Historical storage connected' : 'Database unreachable',
-      tone: dbOnline || liveConnectionDetails.databaseConnected ? 'ok' : 'danger',
-    },
-    {
-      name: 'AI Classification Service',
-      status:
-        operatingMode === 'live'
-          ? latestModelResult?.model_status === 'UNAVAILABLE'
-            ? 'WARNING'
-            : latestModelResult
-            ? 'ONLINE'
-            : !liveConnectionDetails.gatewayConfigured
-            ? 'NOT CONFIGURED'
-            : !liveConnectionDetails.gatewayConnected
-            ? 'OFFLINE'
-            : 'WAITING FOR DATA'
-          : latestModelResult?.model_status === 'UNAVAILABLE'
-          ? 'WARNING'
-          : 'ONLINE',
-      detail:
-        operatingMode === 'live'
-          ? latestModelResult
-            ? `${latestModelResult.model_version} (${automationMode})`
-            : 'No 400 Hz window received'
-          : `${latestModelResult?.model_version || 'd2_rf_v2'} (${automationMode})`,
-      tone:
-        operatingMode === 'live'
-          ? latestModelResult
-            ? latestModelResult.model_status === 'UNAVAILABLE'
-              ? 'warn'
-              : 'ok'
-            : !liveConnectionDetails.gatewayConnected && liveConnectionDetails.gatewayConfigured
-            ? 'danger'
-            : 'warn'
-          : latestModelResult?.model_status === 'UNAVAILABLE'
-          ? 'warn'
-          : 'ok',
-    },
-  ];
-
-  const getToneBadge = (tone: string) => {
-    switch (tone) {
-      case 'ok':
-        return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800';
-      case 'info':
-        return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800';
-      case 'warn':
-        return 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800';
-      default:
-        return 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800';
-    }
-  };
 
   const activeBeaconCount = operatingMode === 'demo' ? beaconMappings.length : liveBeacons.length;
   const activeSourceLabel = latestModelResult?.data_source || dataSource;
@@ -449,84 +266,7 @@ export const StationView: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. System Health Cards (6 Devices/Services) */}
-      <div className="bg-white dark:bg-[#0d1629] border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Server className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100">
-              Hardware Health
-            </h3>
-          </div>
-          <button
-            onClick={() => setActiveTab('ai_inspection')}
-            className="text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:underline flex items-center gap-1 cursor-pointer"
-          >
-            <span>AI Inspection</span>
-            <ArrowRight className="w-3 h-3" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
-          {systemHealthCards.map((card) => (
-            <div
-              key={card.name}
-              className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-1.5 min-w-0"
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate">{card.name}</span>
-              </div>
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[10px] font-mono text-slate-500 truncate">{card.detail}</span>
-                <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border shrink-0 ${getToneBadge(card.tone)}`}>
-                  {card.status}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 3. Station Workflow Indicator (6-Step Pipeline) */}
-      <div className="bg-white dark:bg-[#0d1629] border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-xs">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2.5">
-          Inspection Pipeline
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
-          {[
-            {
-              step: '1',
-              label: 'BLE Telemetry',
-              active: operatingMode === 'demo' || liveConnectionDetails.hasAccelStream || telemetryData.accelerationPoints.length > 0,
-            },
-            { step: '2', label: '400 Hz Window', active: Boolean(activeWindowId || latestModelResult) },
-            { step: '3', label: 'AI Classifier', active: Boolean(latestModelResult?.classification) },
-            { step: '4', label: 'Policy & Latch', active: Boolean(latestPolicyDecision?.decision) },
-            { step: '5', label: 'Camera Evidence', active: Boolean(latestCameraInspection) },
-            { step: '6', label: 'Switch & Review', active: operatingMode === 'demo' || esp32Controller.connected },
-          ].map((s) => (
-            <div
-              key={s.step}
-              className={`px-3 py-2 rounded-lg border flex items-center gap-2 ${
-                s.active
-                  ? 'bg-cyan-50/70 dark:bg-cyan-950/30 border-cyan-200 dark:border-cyan-800 text-slate-900 dark:text-slate-100'
-                  : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-500'
-              }`}
-            >
-              <span
-                className={`w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-mono font-bold shrink-0 ${
-                  s.active ? 'bg-cyan-600 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600'
-                }`}
-              >
-                {s.step}
-              </span>
-              <span className="text-[11px] font-semibold truncate">{s.label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* 4. PANEL 3: Model Result vs. Policy Decision */}
+      {/* 2. Model Result vs. Policy Decision */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5 bg-white dark:bg-[#0d1629] border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
