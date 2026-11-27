@@ -921,14 +921,6 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
             d => d.has_accel && d.accel_x !== undefined && d.accel_y !== undefined && d.accel_z !== undefined
           );
           if (accelDev) {
-<<<<<<< HEAD
-            const numLastTime = accelDev.last_time != null ? Number(accelDev.last_time) : NaN;
-            const rawTs = Number.isFinite(numLastTime) && numLastTime > 0
-              ? (numLastTime < 1e12 ? numLastTime * 1000 : numLastTime)
-              : lastReceivedAt
-              ? new Date(lastReceivedAt).getTime()
-              : NaN;
-=======
             let rawTs = NaN;
             if (accelDev.last_time !== undefined && accelDev.last_time !== null && accelDev.last_time !== '') {
               const numTs = typeof accelDev.last_time === 'number' ? accelDev.last_time : Number(accelDev.last_time);
@@ -941,7 +933,6 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
             } else if (lastReceivedAt) {
               rawTs = new Date(lastReceivedAt).getTime();
             }
->>>>>>> 26e3122468d5f768239b216c5e327a589063da57
             if (Number.isFinite(rawTs) && rawTs > 0 && rawTs > lastLiveSampleTsRef.current) {
               lastLiveSampleTsRef.current = rawTs;
               const sample = liveHandlingEngineRef.current.addSample(
