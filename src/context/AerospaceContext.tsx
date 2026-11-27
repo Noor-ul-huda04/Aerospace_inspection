@@ -921,8 +921,9 @@ export const AerospaceProvider: React.FC<{ children: ReactNode }> = ({ children 
             d => d.has_accel && d.accel_x !== undefined && d.accel_y !== undefined && d.accel_z !== undefined
           );
           if (accelDev) {
-            const rawTs = accelDev.last_time
-              ? (accelDev.last_time < 1e12 ? accelDev.last_time * 1000 : accelDev.last_time)
+            const numLastTime = accelDev.last_time != null ? Number(accelDev.last_time) : NaN;
+            const rawTs = Number.isFinite(numLastTime) && numLastTime > 0
+              ? (numLastTime < 1e12 ? numLastTime * 1000 : numLastTime)
               : lastReceivedAt
               ? new Date(lastReceivedAt).getTime()
               : NaN;
